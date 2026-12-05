@@ -112,14 +112,6 @@ function renderStepStaffOptions(step, roster, rolesList = []) {
   return opts.join('');
 }
 
-function renderStaffDatalist(roster) {
-  return `
-    <datalist id="staff-names-list">
-      ${(roster || []).map((s) => `<option value="${escapeHtml(s.name)}">${escapeHtml(s.role)} ${escapeHtml(s.name)}</option>`).join('')}
-    </datalist>
-  `;
-}
-
 export function renderPeopleButtonPicker({ fieldKey, title, selectedList, roster, roles }) {
   const selected = normalizePeopleList(selectedList);
   const isSelected = (role, name) => selected.some((p) => p.role === role && p.name === name);
@@ -186,7 +178,7 @@ export function renderPeopleButtonPicker({ fieldKey, title, selectedList, roster
           <select id="manual-${escapeHtml(fieldKey)}-role" aria-label="직책">
             ${renderRoleOptions(roles[0] || '', roles)}
           </select>
-          <input type="text" id="manual-${escapeHtml(fieldKey)}-name" list="staff-names-list" placeholder="이름 입력" />
+          <input type="text" id="manual-${escapeHtml(fieldKey)}-name" autocomplete="off" placeholder="이름 입력" />
           <button
             type="button"
             class="btn-secondary btn-sm"
@@ -230,8 +222,7 @@ export function renderTaskFormModal(state) {
           <button type="button" class="icon-btn" data-action="close-modal" aria-label="닫기">${icon('close', 'icon-sm')}</button>
         </div>
 
-        <form id="task-form" class="modal-body form-stack">
-          ${renderStaffDatalist(roster)}
+        <form id="task-form" class="modal-body form-stack" autocomplete="off">
 
           <div class="form-row-2">
             <label class="form-field">
@@ -270,17 +261,17 @@ export function renderTaskFormModal(state) {
 
           <label class="form-field">
             <span>제목 *</span>
-            <input type="text" name="title" required placeholder="예: VIP 1호실 입관 준비 및 주차 동선 확인" value="${escapeHtml(draft.title)}" />
+            <input type="text" name="title" autocomplete="off" required placeholder="예: VIP 1호실 입관 준비 및 주차 동선 확인" value="${escapeHtml(draft.title)}" />
           </label>
 
           <label class="form-field">
             <span>빈소 / 장소</span>
-            <input type="text" name="location" placeholder="예: VIP 1호실, 특2호실, 1층 조리실, 정문 주차장" value="${escapeHtml(draft.location || '')}" />
+            <input type="text" name="location" autocomplete="off" placeholder="예: VIP 1호실, 특2호실, 1층 조리실, 정문 주차장" value="${escapeHtml(draft.location || '')}" />
           </label>
 
           <label class="form-field">
             <span>상세 내용 / 전달사항</span>
-            <textarea name="content" rows="4" placeholder="공유할 업무 내용, 지시사항 세부 내용, 유의사항을 입력하세요.">${escapeHtml(draft.content || '')}</textarea>
+            <textarea name="content" rows="4" autocomplete="off" placeholder="공유할 업무 내용, 지시사항 세부 내용, 유의사항을 입력하세요.">${escapeHtml(draft.content || '')}</textarea>
           </label>
 
           <div class="people-form-section">
@@ -405,7 +396,7 @@ export function renderTaskFormModal(state) {
                           (step, idx) => `
                         <div class="approval-editor-row ${roster.length > 0 ? '' : 'is-split'}" data-step-idx="${idx}">
                           <span class="step-num">${idx + 1}차</span>
-                          <input type="text" class="step-label-input" data-step-field="stepLabel" data-idx="${idx}" value="${escapeHtml(step.stepLabel)}" placeholder="단계명(검토/승인)" />
+                          <input type="text" class="step-label-input" data-step-field="stepLabel" data-idx="${idx}" autocomplete="off" value="${escapeHtml(step.stepLabel)}" placeholder="단계명(검토/승인)" />
                           ${
                             roster.length > 0
                               ? `<select class="step-staff-select" data-step-field="staff" data-idx="${idx}" aria-label="결재자(직책·이름) 선택">
@@ -414,7 +405,7 @@ export function renderTaskFormModal(state) {
                               : `<select class="step-role-select" data-step-field="role" data-idx="${idx}">
                                   ${renderRoleOptions(step.role, roles)}
                                 </select>
-                                <input type="text" class="step-name-input" data-step-field="name" data-idx="${idx}" list="staff-names-list" value="${escapeHtml(step.name || '')}" placeholder="결재자 이름" />`
+                                <input type="text" class="step-name-input" data-step-field="name" data-idx="${idx}" autocomplete="off" value="${escapeHtml(step.name || '')}" placeholder="결재자 이름" />`
                           }
                           <button type="button" class="icon-btn danger" data-action="remove-approval-step" data-idx="${idx}" title="단계 삭제">
                             ${icon('trash', 'icon-sm')}
@@ -588,7 +579,7 @@ export function renderTaskDetailModal(state) {
                             ? `
                           <div class="dai-action-box">
                             <div class="dai-signer-note">현재 접속 결재자: <strong>${escapeHtml(`${session?.role || profile.role || ''} ${session?.name || profile.name || ''}`.trim())}</strong></div>
-                            <input type="text" id="approval-comment-input" placeholder="결재 의견 또는 보류 사유 입력 (선택)" />
+                            <input type="text" id="approval-comment-input" autocomplete="off" placeholder="결재 의견 또는 보류 사유 입력 (선택)" />
                             <div class="dai-action-btns">
                               <button type="button" class="btn-primary btn-sm" data-action="approve-step" data-id="${escapeHtml(task.id)}" data-step-id="${escapeHtml(step.id)}">승인</button>
                               <button type="button" class="btn-danger btn-sm" data-action="hold-step" data-id="${escapeHtml(task.id)}" data-step-id="${escapeHtml(step.id)}">보류</button>
@@ -630,8 +621,8 @@ export function renderTaskDetailModal(state) {
                   : '<p class="muted">아직 등록된 전달사항이 없습니다.</p>'
               }
             </div>
-            <form id="comment-form" data-id="${escapeHtml(task.id)}" class="comment-form">
-              <input type="text" id="comment-input" placeholder="${escapeHtml(`${profile.role || ''} ${profile.name || ''}`.trim() || '작성자')}님으로 전달사항 남기기..." required />
+            <form id="comment-form" data-id="${escapeHtml(task.id)}" class="comment-form" autocomplete="off">
+              <input type="text" id="comment-input" autocomplete="off" placeholder="${escapeHtml(`${profile.role || ''} ${profile.name || ''}`.trim() || '작성자')}님으로 전달사항 남기기..." required />
               <button type="submit" class="btn-primary btn-sm">등록</button>
             </form>
           </section>
@@ -819,16 +810,16 @@ export function renderSettingsModal(state) {
                     const isEditing = state.editingAccountId === acc.id;
                     if (isEditing) {
                       return `
-                        <form id="edit-account-form" data-id="${escapeHtml(acc.id)}" class="manage-edit-row">
+                        <form id="edit-account-form" data-id="${escapeHtml(acc.id)}" class="manage-edit-row" autocomplete="off">
                           <div class="manage-edit-inputs">
                             <div class="form-row-2">
                               <label class="form-field">
                                 <span>계정 ID *</span>
-                                <input type="text" name="username" value="${escapeHtml(acc.username)}" required />
+                                <input type="text" name="username" autocomplete="off" value="${escapeHtml(acc.username)}" required />
                               </label>
                               <label class="form-field">
                                 <span>새 비밀번호 (변경 시 입력)</span>
-                                <input type="password" name="password" placeholder="미입력 시 기존 비밀번호 유지" />
+                                <input type="password" name="password" autocomplete="new-password" placeholder="미입력 시 기존 비밀번호 유지" />
                               </label>
                             </div>
                             <div class="form-row-2">
@@ -838,7 +829,7 @@ export function renderSettingsModal(state) {
                               </label>
                               <label class="form-field">
                                 <span>이름 *</span>
-                                <input type="text" name="name" value="${escapeHtml(acc.name)}" required />
+                                <input type="text" name="name" autocomplete="off" value="${escapeHtml(acc.name)}" required />
                               </label>
                             </div>
                             <div class="account-flags-row">
@@ -883,7 +874,7 @@ export function renderSettingsModal(state) {
                 <h3>새 계정 발급 (ID · 패스워드 지정)</h3>
                 <button type="button" class="btn-chip" data-action="set-settings-tab" data-tab="staff">직책·직원 탭에서 편집 (${roles.length}직책 · ${roster.length}명)</button>
               </div>
-              <form id="add-account-form" class="form-stack">
+              <form id="add-account-form" class="form-stack" autocomplete="off">
                 <label class="form-field">
                   <span>직원 명부에서 불러오기 (직책·직원 탭 연동)</span>
                   <select id="account-staff-picker" aria-label="직원 명부에서 불러오기">
@@ -900,11 +891,11 @@ export function renderSettingsModal(state) {
                 <div class="form-row-2">
                   <label class="form-field">
                     <span>계정 ID *</span>
-                    <input type="text" name="username" placeholder="예: staff01" required />
+                    <input type="text" name="username" autocomplete="off" placeholder="예: staff01" required />
                   </label>
                   <label class="form-field">
                     <span>비밀번호 * (4자 이상)</span>
-                    <input type="password" name="password" placeholder="초기 비밀번호 입력" required />
+                    <input type="password" name="password" autocomplete="new-password" placeholder="초기 비밀번호 입력" required />
                   </label>
                 </div>
                 <div class="form-row-2">
@@ -914,7 +905,7 @@ export function renderSettingsModal(state) {
                   </label>
                   <label class="form-field">
                     <span>이름 *</span>
-                    <input type="text" name="name" placeholder="직원 이름" required />
+                    <input type="text" name="name" autocomplete="off" placeholder="직원 이름" required />
                   </label>
                 </div>
                 <div class="account-flags-row">
@@ -944,9 +935,9 @@ export function renderSettingsModal(state) {
                     const isEditing = state.editingRole === r;
                     if (isEditing) {
                       return `
-                        <form id="edit-role-form" data-old-role="${escapeHtml(r)}" class="manage-edit-row">
+                        <form id="edit-role-form" data-old-role="${escapeHtml(r)}" class="manage-edit-row" autocomplete="off">
                           <div class="manage-edit-inputs">
-                            <input type="text" name="newRole" value="${escapeHtml(r)}" placeholder="직책명" required autofocus />
+                            <input type="text" name="newRole" autocomplete="off" value="${escapeHtml(r)}" placeholder="직책명" required autofocus />
                             <label class="inline-check">
                               <input type="checkbox" name="updateExisting" checked />
                               <span>기존 업무 기록의 직책도 함께 변경</span>
@@ -971,8 +962,8 @@ export function renderSettingsModal(state) {
                   })
                   .join('')}
               </div>
-              <form id="add-role-form" class="form-inline-add">
-                <input type="text" name="roleName" placeholder="새 직책명 입력" required />
+              <form id="add-role-form" class="form-inline-add" autocomplete="off">
+                <input type="text" name="roleName" autocomplete="off" placeholder="새 직책명 입력" required />
                 <button type="submit" class="btn-primary btn-sm">직책 추가</button>
               </form>
             </section>
@@ -988,11 +979,11 @@ export function renderSettingsModal(state) {
                           const isEditing = state.editingStaffId === s.id;
                           if (isEditing) {
                             return `
-                              <form id="edit-staff-form" data-id="${escapeHtml(s.id)}" class="manage-edit-row">
+                              <form id="edit-staff-form" data-id="${escapeHtml(s.id)}" class="manage-edit-row" autocomplete="off">
                                 <div class="manage-edit-inputs">
                                   <div class="form-row-2">
                                     <select name="role" aria-label="직책 선택">${renderRoleOptions(s.role, roles)}</select>
-                                    <input type="text" name="name" value="${escapeHtml(s.name)}" placeholder="이름" required />
+                                    <input type="text" name="name" autocomplete="off" value="${escapeHtml(s.name)}" placeholder="이름" required />
                                   </div>
                                   <label class="inline-check">
                                     <input type="checkbox" name="updateExisting" checked />
@@ -1023,9 +1014,9 @@ export function renderSettingsModal(state) {
                     : '<p class="muted">등록된 직원이 없습니다. 아래에서 직원을 추가해 주세요.</p>'
                 }
               </div>
-              <form id="add-staff-form" class="form-row-3">
+              <form id="add-staff-form" class="form-row-3" autocomplete="off">
                 <select name="role" aria-label="추가할 직책">${renderRoleOptions(roles[0] || '', roles)}</select>
-                <input type="text" name="name" placeholder="새 직원 이름" required />
+                <input type="text" name="name" autocomplete="off" placeholder="새 직원 이름" required />
                 <button type="submit" class="btn-primary btn-sm">직원 추가</button>
               </form>
             </section>
@@ -1162,8 +1153,8 @@ export function renderSettingsModal(state) {
                   .join('')}
               </div>
 
-              <form id="add-task-type-form" class="form-row-3">
-                <input type="text" name="typeName" placeholder="새 업무유형 (예: 발주·지출)" required />
+              <form id="add-task-type-form" class="form-row-3" autocomplete="off">
+                <input type="text" name="typeName" autocomplete="off" placeholder="새 업무유형 (예: 발주·지출)" required />
                 <select name="approvalPolicy" aria-label="결재 여부">
                   <option value="none">결재라인 안 따름</option>
                   <option value="optional">선택 사용 (기본 안 따름)</option>
@@ -1188,20 +1179,20 @@ export function renderSettingsModal(state) {
                 <input type="checkbox" id="profile-autologin-toggle" ${state.autoLoginEnabled ? 'checked' : ''} />
                 <span>자동 로그인 유지 (브라우저를 닫았다 열어도 로그인 유지)</span>
               </label>
-              <form id="profile-form" class="form-row-3">
+              <form id="profile-form" class="form-row-3" autocomplete="off">
                 <select name="role" aria-label="내 직책">${renderRoleOptions(profile.role || roles[0] || '', roles)}</select>
-                <input type="text" name="name" value="${escapeHtml(profile.name)}" placeholder="내 이름" required />
+                <input type="text" name="name" autocomplete="off" value="${escapeHtml(profile.name)}" placeholder="내 이름" required />
                 <button type="submit" class="btn-primary">서명 프로필 적용</button>
               </form>
             </section>
 
             <section class="settings-card">
               <h3>내 비밀번호 변경</h3>
-              <form id="change-own-password-form" class="form-stack">
+              <form id="change-own-password-form" class="form-stack" autocomplete="off">
                 <div class="form-row-3">
-                  <input type="password" name="currentPassword" placeholder="현재 비밀번호" required />
-                  <input type="password" name="newPassword" placeholder="새 비밀번호 (4자 이상)" required />
-                  <input type="password" name="confirmPassword" placeholder="새 비밀번호 확인" required />
+                  <input type="password" name="currentPassword" autocomplete="off" placeholder="현재 비밀번호" required />
+                  <input type="password" name="newPassword" autocomplete="new-password" placeholder="새 비밀번호 (4자 이상)" required />
+                  <input type="password" name="confirmPassword" autocomplete="new-password" placeholder="새 비밀번호 확인" required />
                 </div>
                 <div>
                   <button type="submit" class="btn-secondary btn-sm">비밀번호 변경</button>
@@ -1268,7 +1259,7 @@ export function renderSettingsModal(state) {
                 </table>
               </div>
 
-              <form id="storage-config-form" class="form-stack">
+              <form id="storage-config-form" class="form-stack" autocomplete="off">
                 <label class="form-field">
                   <span>저장소 모드 선택</span>
                   <select name="mode" id="storage-mode-select">
@@ -1282,11 +1273,11 @@ export function renderSettingsModal(state) {
                 <div id="supabase-fields" class="cloud-fields ${cfg.mode === 'supabase' ? '' : 'is-hidden'}">
                   <label class="form-field">
                     <span>Supabase Project URL</span>
-                    <input type="url" name="supabaseUrl" placeholder="https://xxxx.supabase.co" value="${escapeHtml(cfg.supabaseUrl)}" />
+                    <input type="url" name="supabaseUrl" autocomplete="off" placeholder="https://xxxx.supabase.co" value="${escapeHtml(cfg.supabaseUrl)}" />
                   </label>
                   <label class="form-field">
                     <span>Supabase Publishable / Anon Public Key</span>
-                    <input type="text" name="supabaseAnonKey" placeholder="sb_publishable_... 또는 eyJhbGci..." value="${escapeHtml(cfg.supabaseAnonKey)}" />
+                    <input type="text" name="supabaseAnonKey" autocomplete="off" placeholder="sb_publishable_... 또는 eyJhbGci..." value="${escapeHtml(cfg.supabaseAnonKey)}" />
                   </label>
                   <div class="snippet-box">
                     <div class="snippet-head">
@@ -1300,7 +1291,7 @@ export function renderSettingsModal(state) {
                 <div id="gsheets-fields" class="cloud-fields ${cfg.mode === 'gsheets' ? '' : 'is-hidden'}">
                   <label class="form-field">
                     <span>Google Apps Script 웹 앱 URL</span>
-                    <input type="url" name="gsheetsWebAppUrl" placeholder="https://script.google.com/macros/s/.../exec" value="${escapeHtml(cfg.gsheetsWebAppUrl)}" />
+                    <input type="url" name="gsheetsWebAppUrl" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec" value="${escapeHtml(cfg.gsheetsWebAppUrl)}" />
                   </label>
                   <div class="snippet-box">
                     <div class="snippet-head">

@@ -309,6 +309,7 @@ export function renderFilterBar(filters, taskTypes = TASK_TYPES) {
         <input
           type="search"
           id="filter-search"
+          autocomplete="off"
           placeholder="제목, 내용, 빈소, 직책·이름, 확인자 검색..."
           value="${escapeHtml(filters.search)}"
         />
