@@ -1,0 +1,19 @@
+{
+  "name": "진주장례식장 업무공유",
+  "short_name": "진주업무공유",
+  "description": "진주장례식장 일·월·연 업무공유 및 지시사항 결재 관리",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F3F5F8",
+  "theme_color": "#1B2A4A",
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

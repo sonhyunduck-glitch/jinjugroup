@@ -1,0 +1,638 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  addDaysISO,
+  formatDateISO,
+  getMonthMatrix,
+} from '../src/utils/date.js';
+import {
+  addRole,
+  addTaskTypeConfig,
+  applyApprovalAction,
+  buildApprovalStepsFromTemplate,
+  buildDefaultApprovalLineForType,
+  buildYearlyBreakdown,
+  canActorActOnApprovalStep,
+  canActorConfirmVerifier,
+  canActorDeleteTask,
+  canActorEditTask,
+  deleteRole,
+  deleteTaskTypeConfig,
+  filterTasks,
+  formatPeopleText,
+  getApprovalSummary,
+  getApprovalTemplates,
+  getAssigneeSummary,
+  getTaskTypeConfig,
+  getTaskTypes,
+  getVerificationSummary,
+  normalizePeopleList,
+  normalizeRoles,
+  normalizeTaskTypeConfigs,
+  renameRole,
+  resubmitApprovalLine,
+  sortApprovalStepsByRole,
+  summarizePeopleList,
+  toggleAssigneeConfirmation,
+  togglePersonInList,
+  toggleVerifierConfirmation,
+  updateStaffMember,
+  updateTaskTypeConfig,
+} from '../src/utils/taskLogic.js';
+import { createInitialData } from '../src/utils/seed.js';
+import {
+  authenticateAccount,
+  changeOwnPassword,
+  createAccount,
+  deleteAccount,
+  updateAccount,
+} from '../src/utils/auth.js';
+import { diffTasksForNotifications } from '../src/utils/notifications.js';
+import { createAppServer } from '../server.js';
+
+test('date helpers compute valid ISO dates and 7-column calendar matrices', () => {
+  assert.equal(addDaysISO('2026-12-05', 1), '2026-12-06');
+  assert.equal(addDaysISO('2026-12-01', -1), '2026-11-30');
+
+  const matrix = getMonthMatrix(2026, 12);
+  assert.equal(matrix.length % 7, 0);
+  const currentDays = matrix.filter((c) => c.inCurrentMonth);
+  assert.equal(currentDays.length, 31);
+  assert.equal(currentDays[0].date, '2026-12-01');
+  assert.equal(currentDays[30].date, '2026-12-31');
+
+  const today = formatDateISO(new Date(2026, 11, 5));
+  assert.equal(today, '2026-12-05');
+});
+
+test('approval line enforces sequential approval, supports hold and resubmit, and updates verifier', () => {
+  const task = {
+    id: 't1',
+    date: '2026-12-05',
+    title: '지시사항 테스트',
+    type: '지시사항',
+    category: '빈소·의전',
+    priority: '높음',
+    status: '대기',
+    author: { role: '실장', name: '박성훈' },
+    assignee: { role: '의전팀장', name: '이정수' },
+    verifier: { role: '원장', name: '김도현' },
+    verifierConfirmed: false,
+    useApprovalLine: true,
+    approvalLine: [
+      { id: 's1', stepLabel: '1차 검토', role: '의전팀장', name: '이정수', status: '대기' },
+      { id: 's2', stepLabel: '최종 승인', role: '원장', name: '김도현', status: '대기' },
+    ],
+  };
+
+  // 2차 먼저 승인 시도하면 오류
+  assert.throws(
+    () => applyApprovalAction(task, 's2', '승인', { role: '원장', name: '김도현' }),
+    /이전 단계/
+  );
+
+  // 본인 계정이 아니면 결재 시도 시 오류
+  assert.throws(
+    () => applyApprovalAction(task, 's1', '승인', { role: '실장', name: '박성훈' }),
+    /본인 계정/
+  );
+
+  // 1차 승인
+  const step1Done = applyApprovalAction(task, 's1', '승인', { role: '의전팀장', name: '이정수' }, '확인 완료');
+  let sum = getApprovalSummary(step1Done);
+  assert.equal(sum.overallStatus, '결재진행중');
+  assert.equal(sum.currentStep.id, 's2');
+
+  // 2차 보류
+  const held = applyApprovalAction(step1Done, 's2', '보류', { role: '원장', name: '김도현' }, '내용 보완');
+  sum = getApprovalSummary(held);
+  assert.equal(sum.overallStatus, '보류');
+
+  // 재상신 후 순차 승인
+  const resubmitted = resubmitApprovalLine(held, { role: '실장', name: '박성훈' });
+  assert.equal(getApprovalSummary(resubmitted).overallStatus, '결재대기');
+
+  const s1Ok = applyApprovalAction(resubmitted, 's1', '승인', { role: '의전팀장', name: '이정수' });
+  const finalOk = applyApprovalAction(s1Ok, 's2', '승인', { role: '원장', name: '김도현' }, '최종 승인');
+  assert.equal(getApprovalSummary(finalOk).overallStatus, '최종승인');
+  assert.equal(finalOk.verifierConfirmed, true);
+});
+
+test('verifier confirmation toggle and filtering + yearly breakdown work accurately', () => {
+  const emptySeed = createInitialData(new Date(2026, 11, 5));
+  assert.equal(emptySeed.tasks.length, 0);
+  assert.equal(emptySeed.staffRoster.length, 0);
+
+  const sampleTasks = [
+    {
+      id: 't1',
+      date: '2026-12-05',
+      title: '빈소 점검',
+      type: '지시사항',
+      category: '빈소·의전',
+      priority: '긴급',
+      status: '진행중',
+      author: { role: '실장', name: '홍길동' },
+      verifier: { role: '원장', name: '김철수' },
+      verifierConfirmed: false,
+      useApprovalLine: true,
+      approvalLine: [{ id: 's1', stepLabel: '승인', role: '원장', name: '김철수', status: '대기' }],
+    },
+    {
+      id: 't2',
+      date: '2026-12-01',
+      title: '시설 확인',
+      type: '업무공유',
+      category: '시설·안전',
+      priority: '보통',
+      status: '완료',
+      author: { role: '시설팀장', name: '이영희' },
+      verifier: { role: '실장', name: '홍길동' },
+      verifierConfirmed: true,
+      useApprovalLine: false,
+      approvalLine: [],
+    },
+  ];
+
+  const toggled = toggleVerifierConfirmation(sampleTasks[0], { role: '원장', name: '김철수' });
+  assert.equal(toggled.verifierConfirmed, true);
+  assert.ok(toggled.verifierConfirmedAt);
+
+  const searchRes = filterTasks(sampleTasks, { search: '김철수' });
+  assert.equal(searchRes.length, 1);
+
+  const yearly = buildYearlyBreakdown(sampleTasks, 2026);
+  assert.equal(yearly.length, 12);
+  const dec = yearly[11];
+  assert.equal(dec.month, 12);
+  assert.equal(dec.total, 2);
+});
+
+test('HTTP server serves index.html and persists /api/db updates', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'jinju-test-'));
+  const dbPath = path.join(tmpDir, 'db.json');
+  const server = createAppServer({ dbPath });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const healthJson = await healthRes.json();
+    assert.equal(healthJson.ok, true);
+
+    const dbRes = await fetch(`${baseUrl}/api/db`);
+    assert.equal(dbRes.status, 200);
+    const dbJson = await dbRes.json();
+    assert.ok(Array.isArray(dbJson.tasks));
+    assert.equal(dbJson.tasks.length, 0);
+
+    // Add a task and PUT
+    const newTask = {
+      id: 'test_put_1',
+      date: '2026-12-05',
+      title: 'API 저장 테스트',
+      type: '업무공유',
+      category: '공지·기타',
+      priority: '보통',
+      status: '대기',
+      author: { role: '실장', name: '박성훈' },
+      verifier: { role: '원장', name: '김도현' },
+      verifierConfirmed: false,
+      useApprovalLine: false,
+      approvalLine: [],
+    };
+    const putRes = await fetch(`${baseUrl}/api/db`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...dbJson,
+        roles: [...(dbJson.roles || []), '부원장'],
+        taskTypeConfigs: [
+          { type: '업무공유', approvalPolicy: 'none', defaultTemplate: 'oneStep', customSteps: [] },
+          { type: '지시사항', approvalPolicy: 'required', defaultTemplate: 'twoStep', customSteps: [] },
+        ],
+        tasks: [newTask, ...dbJson.tasks],
+      }),
+    });
+    assert.equal(putRes.status, 200);
+
+    const verifyRes = await fetch(`${baseUrl}/api/db`);
+    const verifyJson = await verifyRes.json();
+    assert.equal(verifyJson.tasks[0].id, 'test_put_1');
+    assert.ok(verifyJson.roles.includes('부원장'));
+    assert.equal(verifyJson.taskTypeConfigs?.[0]?.approvalPolicy, 'none');
+
+    const htmlRes = await fetch(`${baseUrl}/`);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.match(html, /진주장례식장 업무공유/);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('role and staff management supports adding, renaming, deleting roles and updating staff', () => {
+  const base = createInitialData(new Date(2026, 11, 5));
+  const fixture = {
+    ...base,
+    staffRoster: [{ id: 'st_2', role: '실장', name: '홍길동' }],
+    tasks: [
+      {
+        id: 'tx_1',
+        date: '2026-12-05',
+        title: '테스트 업무',
+        author: { role: '실장', name: '홍길동' },
+        assignee: { role: '실장', name: '홍길동' },
+        verifier: { role: '실장', name: '홍길동' },
+        approvalLine: [],
+      },
+    ],
+  };
+  assert.ok(normalizeRoles(fixture).includes('의전팀장'));
+
+  const withRole = addRole(fixture, '부원장');
+  assert.ok(withRole.roles.includes('부원장'));
+  assert.throws(() => addRole(withRole, '부원장'), /이미 등록된/);
+
+  const renamed = renameRole(withRole, '실장', '총괄실장', { updateExistingTasks: true });
+  assert.ok(renamed.roles.includes('총괄실장'));
+  assert.ok(!renamed.roles.includes('실장'));
+  assert.ok(renamed.staffRoster.some((s) => s.role === '총괄실장' && s.name === '홍길동'));
+  assert.ok(renamed.tasks.some((t) => t.verifier?.role === '총괄실장'));
+
+  const updatedStaff = updateStaffMember(
+    renamed,
+    'st_2',
+    { role: '부원장', name: '홍길동수정' },
+    { updateExistingTasks: true }
+  );
+  assert.ok(updatedStaff.staffRoster.some((s) => s.id === 'st_2' && s.role === '부원장' && s.name === '홍길동수정'));
+  assert.ok(updatedStaff.tasks.some((t) => t.verifier?.role === '부원장' && t.verifier?.name === '홍길동수정'));
+
+  const afterDel = deleteRole(updatedStaff, '행정직원');
+  assert.ok(!afterDel.roles.includes('행정직원'));
+});
+
+test('admin account auth (admin/admin1234) and admin account management CRUD work properly', () => {
+  const base = createInitialData(new Date(2026, 11, 5));
+  assert.equal(base.accounts.length, 1);
+  assert.equal(base.accounts[0].username, 'admin');
+  assert.equal(base.accounts[0].isAdmin, true);
+  assert.ok(!base.accounts[0].passwordHash.includes('admin1234'));
+
+  const adminAcc = authenticateAccount(base, 'admin', 'admin1234');
+  assert.equal(adminAcc.username, 'admin');
+  assert.throws(() => authenticateAccount(base, 'admin', 'wrong'), /비밀번호가 올바르지/);
+  assert.throws(() => authenticateAccount(base, 'unknown', 'admin1234'), /존재하지 않는/);
+
+  // Create staff account
+  const withUser = createAccount(base, {
+    username: 'staff01',
+    password: 'pass1234',
+    role: '의전팀장',
+    name: '홍길동',
+    isAdmin: false,
+    syncToRoster: true,
+  });
+  assert.equal(withUser.accounts.length, 2);
+  assert.ok(withUser.staffRoster.some((s) => s.role === '의전팀장' && s.name === '홍길동'));
+  assert.equal(authenticateAccount(withUser, 'staff01', 'pass1234').name, '홍길동');
+
+  // Update staff account ID & password
+  const createdId = withUser.accounts.find((a) => a.username === 'staff01').id;
+  const updated = updateAccount(withUser, createdId, {
+    username: 'staff01_new',
+    password: 'newpass99',
+    role: '실장',
+    name: '홍길동',
+    isAdmin: false,
+    active: true,
+  });
+  assert.throws(() => authenticateAccount(updated, 'staff01', 'pass1234'), /존재하지/);
+  assert.equal(authenticateAccount(updated, 'staff01_new', 'newpass99').role, '실장');
+  // updateAccount syncs matching staffRoster entry
+  assert.ok(updated.staffRoster.some((s) => s.role === '실장' && s.name === '홍길동'));
+
+  // renameRole & updateStaffMember sync matching accounts
+  const roleRenamed = renameRole(updated, '실장', '수석실장');
+  assert.equal(authenticateAccount(roleRenamed, 'staff01_new', 'newpass99').role, '수석실장');
+  const rosterStaffId = roleRenamed.staffRoster.find((s) => s.name === '홍길동').id;
+  const staffUpdated = updateStaffMember(roleRenamed, rosterStaffId, { role: '부원장', name: '홍길동B' });
+  const syncedAcc = authenticateAccount(staffUpdated, 'staff01_new', 'newpass99');
+  assert.equal(syncedAcc.role, '부원장');
+  assert.equal(syncedAcc.name, '홍길동B');
+
+  // Own password change
+  const pwChanged = changeOwnPassword(staffUpdated, createdId, 'newpass99', 'selfpass77');
+  assert.equal(authenticateAccount(pwChanged, 'staff01_new', 'selfpass77').username, 'staff01_new');
+
+  // Cannot delete last admin
+  assert.throws(() => deleteAccount(pwChanged, 'acc_admin'), /마지막 관리자/);
+
+  // Delete staff account
+  const deleted = deleteAccount(pwChanged, createdId);
+  assert.equal(deleted.accounts.length, 1);
+});
+
+test('notification diff detects urgent tasks, approval turns, and comments while ignoring self updates', () => {
+  const session = { role: '실장', name: '김진주' };
+  const prevTasks = [
+    {
+      id: 't_1',
+      title: '빈소 준비 지시',
+      type: '지시사항',
+      priority: '높음',
+      useApprovalLine: true,
+      approvalLine: [
+        { id: 's1', stepLabel: '1차 검토', role: '의전팀장', name: '이철수', status: '대기' },
+        { id: 's2', stepLabel: '2차 승인', role: '실장', name: '김진주', status: '대기' },
+      ],
+      comments: [],
+      updatedBy: '원장 박원장',
+    },
+  ];
+
+  const nextTasks = [
+    {
+      ...prevTasks[0],
+      approvalLine: [
+        { id: 's1', stepLabel: '1차 검토', role: '의전팀장', name: '이철수', status: '승인' },
+        { id: 's2', stepLabel: '2차 승인', role: '실장', name: '김진주', status: '대기' },
+      ],
+      comments: [{ id: 'c1', role: '의전팀장', name: '이철수', text: '1차 완료했습니다.' }],
+      updatedBy: '의전팀장 이철수',
+    },
+    {
+      id: 't_2',
+      title: '긴급 냉방 점검',
+      type: '긴급공지',
+      priority: '긴급',
+      category: '시설·안전',
+      author: { role: '시설팀장', name: '정우성' },
+      updatedBy: '시설팀장 정우성',
+    },
+    {
+      id: 't_3',
+      title: '내가 등록한 업무',
+      type: '업무공유',
+      priority: '보통',
+      author: { role: '실장', name: '김진주' },
+      updatedBy: '실장 김진주',
+    },
+  ];
+
+  const notifs = diffTasksForNotifications(prevTasks, nextTasks, session);
+  assert.ok(notifs.some((n) => n.kind === 'comment' && n.taskId === 't_1'));
+  assert.ok(notifs.some((n) => n.kind === 'approval' && n.taskId === 't_1'));
+  assert.ok(notifs.some((n) => n.kind === 'urgent' && n.taskId === 't_2'));
+  assert.ok(!notifs.some((n) => n.taskId === 't_3'));
+});
+
+test('multi-person toggle and summary helpers format assignees and verifiers cleanly', () => {
+  let list = [];
+  list = togglePersonInList(list, { role: '부장', name: '손현덕' });
+  assert.equal(list.length, 1);
+  assert.equal(formatPeopleText(list), '부장 손현덕');
+  assert.deepEqual(summarizePeopleList(list), { role: '부장', name: '손현덕' });
+
+  list = togglePersonInList(list, { role: '과장', name: '김정민' });
+  assert.equal(list.length, 2);
+  assert.equal(formatPeopleText(list), '부장 손현덕, 과장 김정민');
+  assert.deepEqual(summarizePeopleList(list), { role: '', name: '부장 손현덕, 과장 김정민' });
+
+  // Toggle again removes
+  list = togglePersonInList(list, { role: '부장', name: '손현덕' });
+  assert.equal(list.length, 1);
+  assert.equal(normalizePeopleList(list)[0].name, '김정민');
+});
+
+test('per-verifier confirmation only allows matching logged-in verifier and tracks individual completion', () => {
+  let task = {
+    id: 'tv_1',
+    date: '2026-12-05',
+    title: '확인자 개별 체크 테스트',
+    author: { role: '과장', name: '김정민' },
+    verifiers: [
+      { role: '대표이사', name: '김은종', confirmed: false, confirmedAt: '' },
+      { role: '부장', name: '손현덕', confirmed: false, confirmedAt: '' },
+    ],
+    verifierConfirmed: false,
+  };
+
+  assert.equal(canActorConfirmVerifier(task.verifiers[0], { role: '과장', name: '김정민' }), false);
+  assert.equal(canActorConfirmVerifier(task.verifiers[0], { role: '대표이사', name: '김은종' }), true);
+
+  // Author or non-verifier cannot check on behalf of others
+  assert.throws(
+    () => toggleVerifierConfirmation(task, { role: '과장', name: '김정민' }, '대표이사', '김은종'),
+    /본인 계정/
+  );
+
+  // Verifier 1 checks -> 1/2 confirmed, overall still false
+  task = toggleVerifierConfirmation(task, { role: '대표이사', name: '김은종' }, '대표이사', '김은종');
+  let vSum = getVerificationSummary(task);
+  assert.equal(vSum.confirmedCount, 1);
+  assert.equal(vSum.total, 2);
+  assert.equal(vSum.allConfirmed, false);
+  assert.equal(task.verifierConfirmed, false);
+  assert.equal(vSum.verifiers[0].confirmed, true);
+  assert.equal(vSum.verifiers[1].confirmed, false);
+
+  // Verifier 2 checks -> 2/2 confirmed, overall now true
+  task = toggleVerifierConfirmation(task, { role: '부장', name: '손현덕' }, '부장', '손현덕');
+  vSum = getVerificationSummary(task);
+  assert.equal(vSum.confirmedCount, 2);
+  assert.equal(vSum.allConfirmed, true);
+  assert.equal(task.verifierConfirmed, true);
+});
+
+test('per-assignee confirmation only allows matching logged-in assignee and tracks individual completion', () => {
+  let task = {
+    id: 'ta_1',
+    date: '2026-12-05',
+    title: '담당자 개별 확인 테스트',
+    author: { role: '관리자', name: '관리자' },
+    assignees: [
+      { role: '과장', name: '김정민', confirmed: false, confirmedAt: '' },
+      { role: '부장', name: '손현덕', confirmed: false, confirmedAt: '' },
+    ],
+  };
+
+  assert.throws(
+    () => toggleAssigneeConfirmation(task, { role: '관리자', name: '관리자' }, '과장', '김정민'),
+    /본인 계정/
+  );
+
+  task = toggleAssigneeConfirmation(task, { role: '과장', name: '김정민' }, '과장', '김정민');
+  let aSum = getAssigneeSummary(task);
+  assert.equal(aSum.confirmedCount, 1);
+  assert.equal(aSum.total, 2);
+  assert.equal(aSum.allConfirmed, false);
+  assert.equal(aSum.assignees[0].confirmed, true);
+  assert.equal(aSum.assignees[1].confirmed, false);
+
+  task = toggleAssigneeConfirmation(task, { role: '부장', name: '손현덕' }, '부장', '손현덕');
+  aSum = getAssigneeSummary(task);
+  assert.equal(aSum.confirmedCount, 2);
+  assert.equal(aSum.allConfirmed, true);
+});
+
+test('dynamic approval templates adapt to custom roles and staffRoster and enforce approver identity', () => {
+  const customData = {
+    roles: ['대표이사', '관리이사', '상무', '부장', '과장', '대리'],
+    staffRoster: [
+      { id: '1', role: '대표이사', name: '김은종' },
+      { id: '2', role: '관리이사', name: '박성율' },
+      { id: '3', role: '상무', name: '김봉준' },
+      { id: '4', role: '부장', name: '하준봉' },
+    ],
+  };
+
+  const tpls = getApprovalTemplates(customData);
+  assert.equal(tpls.oneStep.label, '1단계 (대표이사)');
+  assert.equal(tpls.twoStep.label, '2단계 (관리이사→대표이사)');
+  assert.equal(tpls.threeStep.label, '3단계 (상무→관리이사→대표이사)');
+  assert.equal(tpls.fourStep.label, '4단계 (부장→상무→관리이사→대표이사)');
+
+  const twoSteps = buildApprovalStepsFromTemplate('twoStep', customData);
+  assert.equal(twoSteps.length, 2);
+  assert.equal(twoSteps[0].role, '관리이사');
+  assert.equal(twoSteps[0].name, '박성율');
+  assert.equal(twoSteps[1].role, '대표이사');
+  assert.equal(twoSteps[1].name, '김은종');
+
+  const fourSteps = buildApprovalStepsFromTemplate('fourStep', customData);
+  assert.equal(fourSteps.length, 4);
+  assert.deepEqual(
+    fourSteps.map((s) => `${s.role} ${s.name}`),
+    ['부장 하준봉', '상무 김봉준', '관리이사 박성율', '대표이사 김은종']
+  );
+
+  assert.equal(canActorActOnApprovalStep(fourSteps[0], { role: '부장', name: '하준봉' }), true);
+  assert.equal(canActorActOnApprovalStep(fourSteps[0], { role: '관리자', name: '관리자' }), false);
+});
+
+test('task type approval policies support none/optional/required, custom approval lines, and staff updates', () => {
+  let data = {
+    roles: ['대표이사', '관리이사', '부장'],
+    staffRoster: [
+      { id: 'st1', role: '대표이사', name: '김은종' },
+      { id: 'st2', role: '관리이사', name: '박성율' },
+      { id: 'st3', role: '부장', name: '손현덕' },
+    ],
+    tasks: [],
+  };
+
+  // Defaults: 업무공유=none, 지시사항=required, 인수인계=none, 긴급공지=optional
+  assert.equal(getTaskTypeConfig(data, '업무공유').approvalPolicy, 'none');
+  assert.equal(getTaskTypeConfig(data, '지시사항').approvalPolicy, 'required');
+  assert.equal(getTaskTypeConfig(data, '인수인계').approvalPolicy, 'none');
+  assert.equal(getTaskTypeConfig(data, '긴급공지').approvalPolicy, 'optional');
+  assert.deepEqual(getTaskTypes(data), ['업무공유', '지시사항', '인수인계', '긴급공지']);
+
+  // Add custom task type with custom approval line
+  data = addTaskTypeConfig(data, {
+    type: '발주·지출',
+    approvalPolicy: 'required',
+    defaultTemplate: 'custom',
+    customSteps: [
+      { stepLabel: '1차 검토', role: '관리이사', name: '박성율' },
+      { stepLabel: '최종 승인', role: '대표이사', name: '김은종' },
+    ],
+  });
+  assert.ok(getTaskTypes(data).includes('발주·지출'));
+
+  const customLine = buildDefaultApprovalLineForType(data, '발주·지출');
+  assert.equal(customLine.length, 2);
+  assert.equal(customLine[0].role, '관리이사');
+  assert.equal(customLine[0].name, '박성율');
+  assert.equal(customLine[1].name, '김은종');
+
+  // Update policy & propagate staff rename into taskTypeConfigs.customSteps
+  data = updateTaskTypeConfig(data, '긴급공지', { approvalPolicy: 'none' });
+  assert.equal(getTaskTypeConfig(data, '긴급공지').approvalPolicy, 'none');
+
+  data = updateStaffMember(data, 'st2', { role: '전무이사', name: '박성율2' });
+  const updatedCfg = getTaskTypeConfig(data, '발주·지출');
+  assert.equal(updatedCfg.customSteps[0].role, '전무이사');
+  assert.equal(updatedCfg.customSteps[0].name, '박성율2');
+
+  // Delete custom task type
+  data = deleteTaskTypeConfig(data, '발주·지출');
+  assert.ok(!getTaskTypes(data).includes('발주·지출'));
+  assert.ok(normalizeTaskTypeConfigs(data).length >= 4);
+});
+
+test('sortApprovalStepsByRole orders clicked staff bottom-up by role hierarchy and preserves equal ranks', () => {
+  const data = {
+    roles: ['대표이사', '관리이사', '상무', '부장', '과장', '대리'],
+  };
+
+  // User clicks higher ranks first, then lower ranks, plus two equal-rank 부장s
+  const clicked = [
+    { id: '1', stepLabel: '1차 결재', role: '대표이사', name: '김은종' },
+    { id: '2', stepLabel: '2차 결재', role: '상무', name: '김봉준' },
+    { id: '3', stepLabel: '3차 결재', role: '부장', name: '손현덕' },
+    { id: '4', stepLabel: '4차 결재', role: '관리이사', name: '박성율' },
+    { id: '5', stepLabel: '5차 결재', role: '대리', name: '윤미숙' },
+    { id: '6', stepLabel: '6차 결재', role: '부장', name: '하준봉' },
+  ];
+
+  const sorted = sortApprovalStepsByRole(clicked, data);
+  assert.deepEqual(
+    sorted.map((s) => `${s.role} ${s.name}`),
+    [
+      '대리 윤미숙',
+      '부장 손현덕',
+      '부장 하준봉',
+      '상무 김봉준',
+      '관리이사 박성율',
+      '대표이사 김은종',
+    ]
+  );
+  assert.deepEqual(
+    sorted.map((s) => s.stepLabel),
+    ['1차 확인', '2차 검토', '3차 검토', '4차 검토', '5차 검토', '최종 승인']
+  );
+});
+
+test('only task author can edit, and only author or admin account can delete', () => {
+  const staffTask = {
+    id: 'tp_1',
+    author: { accountId: 'acc_kim', role: '과장', name: '김정민' },
+  };
+  const legacyAdminTask = {
+    id: 'tp_2',
+    author: { role: '관리자', name: '관리자' },
+  };
+
+  const authorSession = { accountId: 'acc_kim', role: '과장', name: '김정민', isAdmin: false };
+  const otherStaffSession = { accountId: 'acc_son', role: '부장', name: '손현덕', isAdmin: false };
+  const adminSession = { accountId: 'acc_admin', role: '관리자', name: '관리자', isAdmin: true };
+
+  // Author can edit & delete own task
+  assert.equal(canActorEditTask(staffTask, authorSession), true);
+  assert.equal(canActorDeleteTask(staffTask, authorSession), true);
+
+  // Other non-admin staff can neither edit nor delete
+  assert.equal(canActorEditTask(staffTask, otherStaffSession), false);
+  assert.equal(canActorDeleteTask(staffTask, otherStaffSession), false);
+
+  // Admin cannot edit another author's task, but CAN delete any task
+  assert.equal(canActorEditTask(staffTask, adminSession), false);
+  assert.equal(canActorDeleteTask(staffTask, adminSession), true);
+
+  // Legacy task authored by admin matches admin for both edit & delete
+  assert.equal(canActorEditTask(legacyAdminTask, adminSession), true);
+  assert.equal(canActorDeleteTask(legacyAdminTask, adminSession), true);
+  assert.equal(canActorEditTask(legacyAdminTask, otherStaffSession), false);
+  assert.equal(canActorDeleteTask(legacyAdminTask, otherStaffSession), false);
+});

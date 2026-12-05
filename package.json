@@ -1,0 +1,19 @@
+{
+  "name": "jinju-funeral-workshare",
+  "version": "1.0.0",
+  "description": "진주장례식장 PC·모바일 업무공유 및 지시사항 결재라인 관리 시스템",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build:pages": "node scripts/build-pages.mjs",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "진주장례식장",
+    "업무공유",
+    "결재라인",
+    "일정관리"
+  ],
+  "license": "MIT"
+}

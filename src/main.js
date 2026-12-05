@@ -1,0 +1,1946 @@
+/**
+ * 진주장례식장 업무공유 & 지시사항 결재라인 애플리케이션 엔트리
+ */
+
+import {
+  SNIPPETS,
+  renderLoginScreen,
+  renderNotificationsModal,
+  renderPeopleButtonPicker,
+  renderSettingsModal,
+  renderTaskDetailModal,
+  renderTaskFormModal,
+} from './components/modals.js';
+import {
+  renderApprovalQueueView,
+  renderDailyView,
+  renderMonthlyView,
+  renderYearlyView,
+} from './components/views.js';
+import {
+  StorageAdapter,
+  clearSession,
+  loadAutoLoginPref,
+  loadCurrentProfile,
+  loadNotificationPrefs,
+  loadNotifications,
+  loadSession,
+  loadStorageConfig,
+  saveAutoLoginPref,
+  saveCurrentProfile,
+  saveNotificationPrefs,
+  saveNotifications,
+  saveSession,
+  saveStorageConfig,
+} from './storage/adapter.js';
+import {
+  authenticateAccount,
+  changeOwnPassword,
+  createAccount,
+  deleteAccount,
+  ensureDefaultAccounts,
+  updateAccount,
+} from './utils/auth.js';
+import { addDaysISO, formatDateISO, parseDateISO } from './utils/date.js';
+import { escapeHtml, icon } from './utils/dom.js';
+import {
+  createNotificationItem,
+  diffTasksForNotifications,
+  getBrowserNotificationPermission,
+  playNotificationSound,
+  requestBrowserNotificationPermission,
+  showSystemNotification,
+} from './utils/notifications.js';
+import { createInitialData } from './utils/seed.js';
+import {
+  TASK_STATUSES,
+  addRole,
+  addTaskTypeConfig,
+  applyApprovalAction,
+  buildApprovalStepsFromTemplate,
+  buildDefaultApprovalLineForType,
+  canActorDeleteTask,
+  canActorEditTask,
+  createId,
+  deleteRole,
+  deleteTaskTypeConfig,
+  findStaffNameForRole,
+  formatShareText,
+  getApprovalSummary,
+  getAssigneeSummary,
+  getTaskTypeConfig,
+  getVerificationSummary,
+  normalizeAssignees,
+  normalizePeopleList,
+  normalizeRoles,
+  normalizeTaskTypeConfigs,
+  normalizeVerifiers,
+  renameRole,
+  resubmitApprovalLine,
+  sortApprovalStepsByRole,
+  summarizePeopleList,
+  toggleAssigneeConfirmation,
+  togglePersonInList,
+  toggleVerifierConfirmation,
+  updateStaffMember,
+  updateTaskTypeConfig,
+} from './utils/taskLogic.js';
+
+const storage = new StorageAdapter();
+const todayISO = formatDateISO(new Date());
+const initialDt = parseDateISO(todayISO);
+
+const state = {
+  view: 'daily', // 'daily' | 'monthly' | 'yearly' | 'approval'
+  monthlySubMode: 'calendar', // 'calendar' | 'list'
+  todayISO,
+  selectedDate: todayISO,
+  selectedYear: initialDt.getFullYear(),
+  selectedMonth: initialDt.getMonth() + 1,
+  filters: {
+    search: '',
+    type: '전체',
+    category: '전체',
+    status: '전체',
+  },
+  data: createInitialData(),
+  session: null,
+  autoLoginEnabled: loadAutoLoginPref(),
+  loginError: '',
+  currentProfile: loadCurrentProfile(),
+  storageConfig: loadStorageConfig(),
+  backendLabel: '로딩 중...',
+  syncStatus: 'idle', // 'idle' | 'saving' | 'error'
+  formDraft: null,
+  stashedDraft: null,
+  detailTaskId: null,
+  settingsOpen: false,
+  settingsTab: 'accounts',
+  notificationsOpen: false,
+  notifications: loadNotifications(),
+  notifPrefs: loadNotificationPrefs(),
+  notifPermission: getBrowserNotificationPermission(),
+  editingRole: null,
+  editingStaffId: null,
+  editingAccountId: null,
+  toast: null,
+};
+
+let toastTimer = null;
+
+function showToast(message, tone = 'info') {
+  state.toast = { message, tone };
+  renderToast();
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    state.toast = null;
+    renderToast();
+  }, 3000);
+}
+
+function renderToast() {
+  const host = document.getElementById('toast-container');
+  if (!host) return;
+  if (!state.toast) {
+    host.innerHTML = '';
+    return;
+  }
+  host.innerHTML = `<div class="toast toast-${escapeHtml(state.toast.tone)}" role="status">${escapeHtml(state.toast.message)}</div>`;
+}
+
+async function persistData(successMsg = '') {
+  state.syncStatus = 'saving';
+  updateSyncPill();
+  const result = await storage.save(state.data);
+  state.backendLabel = storage.getBackendLabel();
+  if (result.ok) {
+    state.syncStatus = 'idle';
+    if (successMsg) showToast(successMsg, 'success');
+  } else {
+    state.syncStatus = 'error';
+    showToast(`로컬에는 저장되었으나 원격 동기화 오류: ${result.error}`, 'error');
+  }
+  updateSyncPill();
+}
+
+function updateSyncPill() {
+  const pill = document.getElementById('sync-status-pill');
+  if (!pill) return;
+  pill.className = `sync-pill ${state.syncStatus === 'error' ? 'is-error' : state.syncStatus === 'saving' ? 'is-saving' : ''}`;
+  const label =
+    state.syncStatus === 'saving'
+      ? '저장 중...'
+      : state.syncStatus === 'error'
+        ? '동기화 확인 필요'
+        : state.backendLabel;
+  pill.innerHTML = `${icon('cloud', 'icon-sm')}<span>${escapeHtml(label)}</span>`;
+}
+
+function countPendingApprovals() {
+  return (state.data.tasks || []).filter((t) => {
+    const s = getApprovalSummary(t);
+    return s.enabled && (s.overallStatus === '결재대기' || s.overallStatus === '결재진행중');
+  }).length;
+}
+
+function countUnreadNotifications() {
+  return (state.notifications || []).filter((n) => !n.read).length;
+}
+
+function pushNotifications(newItems) {
+  if (!Array.isArray(newItems) || newItems.length === 0) return;
+  state.notifications = saveNotifications([...newItems, ...(state.notifications || [])]);
+
+  if (state.notifPrefs?.soundEnabled !== false) {
+    playNotificationSound();
+  }
+
+  const top = newItems[0];
+  showToast(`🔔 ${top.title}`, top.kind === 'urgent' ? 'error' : 'info');
+
+  if (state.notifPermission === 'granted') {
+    showSystemNotification({
+      title: top.title,
+      body: top.body,
+      tag: top.id,
+      taskId: top.taskId,
+    });
+  }
+}
+
+let pollInFlight = false;
+async function pollRemoteUpdates() {
+  if (pollInFlight || !state.session || state.syncStatus === 'saving') return;
+  if (state.formDraft || state.settingsOpen) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+  pollInFlight = true;
+  try {
+    const remote = await storage.fetchRemoteLatest();
+    if (!remote || !remote.updatedAt || remote.updatedAt === state.data.updatedAt) {
+      return;
+    }
+    const prevTasks = state.data.tasks || [];
+    const nextTasks = remote.tasks || [];
+    const newNotifs = diffTasksForNotifications(prevTasks, nextTasks, state.session);
+
+    state.data = ensureDefaultAccounts(remote);
+    state.data.roles = normalizeRoles(state.data);
+    state.data.taskTypeConfigs = normalizeTaskTypeConfigs(state.data);
+
+    // 현재 로그인 계정이 변경/중지되었는지 확인
+    const matched = (state.data.accounts || []).find(
+      (a) => a.id === state.session.accountId && a.active !== false
+    );
+    if (!matched) {
+      clearSession();
+      state.session = null;
+      render();
+      showToast('계정 상태가 변경되어 로그아웃되었습니다.', 'error');
+      return;
+    }
+
+    if (newNotifs.length > 0) {
+      pushNotifications(newNotifs);
+    }
+    render();
+  } catch {
+    // Silent retry on next poll interval
+  } finally {
+    pollInFlight = false;
+  }
+}
+
+function render() {
+  const app = document.getElementById('app');
+  if (!app) return;
+
+  if (!state.session) {
+    app.innerHTML = `
+      ${renderLoginScreen(state)}
+      ${renderSettingsModal(state)}
+      <div id="toast-container" aria-live="polite"></div>
+    `;
+    renderToast();
+    return;
+  }
+
+  const pendingApprovals = countPendingApprovals();
+  const unreadNotifs = countUnreadNotifications();
+  const isAdmin = Boolean(state.session?.isAdmin);
+
+  const prevDialog = app.querySelector('.modal-dialog[aria-labelledby]');
+  const prevDialogId = prevDialog ? prevDialog.getAttribute('aria-labelledby') : null;
+  const prevModalBody = prevDialog ? prevDialog.querySelector('.modal-body') : null;
+  const prevModalScrollTop = prevModalBody ? prevModalBody.scrollTop : 0;
+  const prevWindowScrollY = window.scrollY;
+
+  let mainContent = '';
+  if (state.view === 'daily') mainContent = renderDailyView(state);
+  else if (state.view === 'monthly') mainContent = renderMonthlyView(state);
+  else if (state.view === 'yearly') mainContent = renderYearlyView(state);
+  else if (state.view === 'approval') mainContent = renderApprovalQueueView(state);
+
+  app.innerHTML = `
+    <div class="app-shell">
+      <header class="top-header">
+        <div class="brand-area">
+          <div class="brand-mark" aria-hidden="true">진주</div>
+          <div class="brand-text">
+            <h1>진주장례식장 업무공유</h1>
+            <p class="brand-sub">일·월·연 업무관리 및 지시사항 결재</p>
+          </div>
+        </div>
+
+        <nav class="desktop-nav" aria-label="주 메뉴">
+          <button type="button" class="nav-tab ${state.view === 'daily' ? 'active' : ''}" data-action="switch-view" data-view="daily">
+            ${icon('calendar', 'icon-sm')}<span>일간 관리</span>
+          </button>
+          <button type="button" class="nav-tab ${state.view === 'monthly' ? 'active' : ''}" data-action="switch-view" data-view="monthly">
+            ${icon('grid', 'icon-sm')}<span>월간 관리</span>
+          </button>
+          <button type="button" class="nav-tab ${state.view === 'yearly' ? 'active' : ''}" data-action="switch-view" data-view="yearly">
+            ${icon('barChart', 'icon-sm')}<span>연간 관리</span>
+          </button>
+          <button type="button" class="nav-tab ${state.view === 'approval' ? 'active' : ''}" data-action="switch-view" data-view="approval">
+            ${icon('checkSquare', 'icon-sm')}<span>지시·결재함</span>
+            ${pendingApprovals > 0 ? `<em class="nav-badge">${pendingApprovals}</em>` : ''}
+          </button>
+        </nav>
+
+        <div class="header-actions">
+          <button type="button" id="sync-status-pill" class="sync-pill" data-action="open-settings" data-tab="storage" title="저장소 설정 및 무료 클라우드 안내">
+            ${icon('cloud', 'icon-sm')}<span>${escapeHtml(state.backendLabel)}</span>
+          </button>
+          <button type="button" class="icon-btn bell-btn" data-action="open-notifications" aria-label="앱 알림함" title="앱 알림함">
+            ${icon('bell', 'icon-sm')}
+            ${unreadNotifs > 0 ? `<em class="bell-badge">${unreadNotifs > 9 ? '9+' : unreadNotifs}</em>` : ''}
+          </button>
+          ${
+            isAdmin
+              ? `<button type="button" class="header-manage-btn" data-action="open-settings" data-tab="accounts" title="계정·직책·직원 관리">
+                  <span>계정·직원</span>
+                </button>`
+              : ''
+          }
+          <button type="button" class="profile-pill" data-action="open-settings" data-tab="profile" title="내 정보 및 비밀번호 변경">
+            ${icon('user', 'icon-sm')}
+            <span>${escapeHtml(`${state.currentProfile.role || ''} ${state.currentProfile.name || ''}`.trim() || state.session.username)}</span>
+          </button>
+          <button type="button" class="icon-btn" data-action="open-settings" data-tab="${isAdmin ? 'accounts' : 'profile'}" aria-label="설정">
+            ${icon('settings', 'icon-sm')}
+          </button>
+        </div>
+      </header>
+
+      <main class="main-container">
+        ${mainContent}
+      </main>
+
+      <nav class="mobile-bottom-nav" aria-label="모바일 하단 메뉴">
+        <button type="button" class="mnav-btn ${state.view === 'daily' ? 'active' : ''}" data-action="switch-view" data-view="daily">
+          ${icon('calendar', 'icon-sm')}<span>일간</span>
+        </button>
+        <button type="button" class="mnav-btn ${state.view === 'monthly' ? 'active' : ''}" data-action="switch-view" data-view="monthly">
+          ${icon('grid', 'icon-sm')}<span>월간</span>
+        </button>
+        <button type="button" class="mnav-btn mnav-add" data-action="open-create" data-date="${escapeHtml(state.selectedDate)}" aria-label="새 업무 등록">
+          ${icon('plus', 'icon-md')}<span>등록</span>
+        </button>
+        <button type="button" class="mnav-btn ${state.view === 'yearly' ? 'active' : ''}" data-action="switch-view" data-view="yearly">
+          ${icon('barChart', 'icon-sm')}<span>연간</span>
+        </button>
+        <button type="button" class="mnav-btn ${state.view === 'approval' ? 'active' : ''}" data-action="switch-view" data-view="approval">
+          ${icon('checkSquare', 'icon-sm')}
+          <span>결재함</span>
+          ${pendingApprovals > 0 ? `<em class="mnav-badge">${pendingApprovals}</em>` : ''}
+        </button>
+      </nav>
+    </div>
+
+    ${renderTaskFormModal(state)}
+    ${renderTaskDetailModal(state)}
+    ${renderSettingsModal(state)}
+    ${renderNotificationsModal(state)}
+    <div id="toast-container" aria-live="polite"></div>
+  `;
+
+  updateSyncPill();
+  renderToast();
+
+  if (prevDialogId) {
+    const nextDialog = app.querySelector(`.modal-dialog[aria-labelledby="${prevDialogId}"]`);
+    const nextModalBody = nextDialog ? nextDialog.querySelector('.modal-body') : null;
+    if (nextModalBody && prevModalScrollTop > 0) {
+      nextModalBody.scrollTop = prevModalScrollTop;
+    }
+  } else if (prevWindowScrollY > 0) {
+    window.scrollTo(0, prevWindowScrollY);
+  }
+}
+
+function rerenderPeoplePicker(fieldKey) {
+  const wrap = document.getElementById(`picker-wrap-${fieldKey}`);
+  if (!wrap || !state.formDraft) {
+    render();
+    return;
+  }
+  const modalBody = wrap.closest('.modal-body');
+  const savedScrollTop = modalBody ? modalBody.scrollTop : 0;
+  const wasDetailsOpen = Boolean(wrap.querySelector('.manual-person-details')?.open);
+  const title = fieldKey === 'assignees' ? '담당자 (수행자)' : '확인자 *';
+
+  wrap.outerHTML = renderPeopleButtonPicker({
+    fieldKey,
+    title,
+    selectedList: state.formDraft[fieldKey],
+    roster: state.data.staffRoster || [],
+    roles: normalizeRoles(state.data),
+  });
+
+  const nextWrap = document.getElementById(`picker-wrap-${fieldKey}`);
+  if (nextWrap && wasDetailsOpen) {
+    const det = nextWrap.querySelector('.manual-person-details');
+    if (det) det.open = true;
+  }
+  if (modalBody) {
+    modalBody.scrollTop = savedScrollTop;
+  }
+}
+
+function makeEmptyDraft({ date, type = '업무공유' } = {}) {
+  const typeConfig = getTaskTypeConfig(state.data, type);
+  const useApprovalLine = typeConfig.approvalPolicy === 'required';
+  const roles = normalizeRoles(state.data);
+  const defaultRole = roles[0] || '담당자';
+  return {
+    id: null,
+    date: date || state.selectedDate,
+    title: '',
+    type,
+    category: '빈소·의전',
+    priority: type === '지시사항' ? '높음' : '보통',
+    status: '대기',
+    location: '',
+    content: '',
+    author: {
+      accountId: state.session?.accountId || '',
+      username: state.session?.username || '',
+      role: state.session?.role || state.currentProfile.role || defaultRole,
+      name: state.session?.name || state.currentProfile.name || state.session?.username || '',
+    },
+    assignees: [],
+    verifiers: [],
+    assignee: { role: '', name: '' },
+    verifier: { role: '', name: '' },
+    useApprovalLine,
+    _approvalAutoApplied: useApprovalLine,
+    approvalLine: useApprovalLine
+      ? buildDefaultApprovalLineForType(state.data, type)
+      : [],
+  };
+}
+
+function findDefaultNameByRole(role) {
+  return findStaffNameForRole(state.data, role);
+}
+
+function syncDraftFromFormElement() {
+  const form = document.getElementById('task-form');
+  if (!form || !state.formDraft) return;
+  const fd = new FormData(form);
+  state.formDraft.date = String(fd.get('date') || state.selectedDate);
+  state.formDraft.type = String(fd.get('type') || '업무공유');
+  state.formDraft.category = String(fd.get('category') || '빈소·의전');
+  state.formDraft.priority = String(fd.get('priority') || '보통');
+  state.formDraft.status = String(fd.get('status') || '대기');
+  state.formDraft.title = String(fd.get('title') || '');
+  state.formDraft.location = String(fd.get('location') || '');
+  state.formDraft.content = String(fd.get('content') || '');
+
+  const rows = form.querySelectorAll('.approval-editor-row');
+  rows.forEach((row) => {
+    const idx = Number(row.dataset.stepIdx);
+    if (!Number.isNaN(idx) && state.formDraft.approvalLine[idx]) {
+      state.formDraft.approvalLine[idx].stepLabel = row.querySelector('[data-step-field="stepLabel"]')?.value || '';
+      const staffSelect = row.querySelector('[data-step-field="staff"]');
+      if (staffSelect) {
+        const val = staffSelect.value || '';
+        if (val.startsWith('__custom__:')) {
+          const [cRole, cName] = val.slice('__custom__:'.length).split('|');
+          state.formDraft.approvalLine[idx].role = cRole || '';
+          state.formDraft.approvalLine[idx].name = cName || '';
+        } else {
+          const [sRole, sName] = val.split('|');
+          state.formDraft.approvalLine[idx].role = sRole || '';
+          state.formDraft.approvalLine[idx].name = sName || '';
+        }
+      } else {
+        state.formDraft.approvalLine[idx].role = row.querySelector('[data-step-field="role"]')?.value || '';
+        state.formDraft.approvalLine[idx].name = row.querySelector('[data-step-field="name"]')?.value || '';
+      }
+    }
+  });
+}
+
+async function copyText(text, successMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(successMsg, 'success');
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    showToast(successMsg, 'success');
+  }
+}
+
+function handleClick(e) {
+  const target = e.target.closest('[data-action]');
+  if (!target) return;
+
+  // backdrop 직접 클릭일 때만 모달 닫기
+  if (target.classList.contains('modal-backdrop') && e.target !== target) {
+    return;
+  }
+
+  const action = target.dataset.action;
+
+  switch (action) {
+    case 'switch-view': {
+      state.view = target.dataset.view;
+      render();
+      break;
+    }
+
+    case 'prev-day': {
+      state.selectedDate = addDaysISO(state.selectedDate, -1);
+      const dt = parseDateISO(state.selectedDate);
+      state.selectedYear = dt.getFullYear();
+      state.selectedMonth = dt.getMonth() + 1;
+      render();
+      break;
+    }
+
+    case 'next-day': {
+      state.selectedDate = addDaysISO(state.selectedDate, 1);
+      const dt = parseDateISO(state.selectedDate);
+      state.selectedYear = dt.getFullYear();
+      state.selectedMonth = dt.getMonth() + 1;
+      render();
+      break;
+    }
+
+    case 'prev-month': {
+      if (state.selectedMonth === 1) {
+        state.selectedMonth = 12;
+        state.selectedYear -= 1;
+      } else {
+        state.selectedMonth -= 1;
+      }
+      state.selectedDate = `${state.selectedYear}-${String(state.selectedMonth).padStart(2, '0')}-01`;
+      render();
+      break;
+    }
+
+    case 'next-month': {
+      if (state.selectedMonth === 12) {
+        state.selectedMonth = 1;
+        state.selectedYear += 1;
+      } else {
+        state.selectedMonth += 1;
+      }
+      state.selectedDate = `${state.selectedYear}-${String(state.selectedMonth).padStart(2, '0')}-01`;
+      render();
+      break;
+    }
+
+    case 'prev-year': {
+      state.selectedYear -= 1;
+      render();
+      break;
+    }
+
+    case 'next-year': {
+      state.selectedYear += 1;
+      render();
+      break;
+    }
+
+    case 'go-today': {
+      const now = new Date();
+      state.todayISO = formatDateISO(now);
+      state.selectedDate = state.todayISO;
+      state.selectedYear = now.getFullYear();
+      state.selectedMonth = now.getMonth() + 1;
+      render();
+      break;
+    }
+
+    case 'set-monthly-sub': {
+      state.monthlySubMode = target.dataset.mode || 'calendar';
+      render();
+      break;
+    }
+
+    case 'select-month-date': {
+      const d = target.dataset.date;
+      if (d) {
+        state.selectedDate = d;
+        const dt = parseDateISO(d);
+        state.selectedYear = dt.getFullYear();
+        state.selectedMonth = dt.getMonth() + 1;
+        render();
+      }
+      break;
+    }
+
+    case 'jump-daily': {
+      state.selectedDate = target.dataset.date || state.selectedDate;
+      state.view = 'daily';
+      render();
+      break;
+    }
+
+    case 'open-month-from-year': {
+      state.selectedMonth = Number(target.dataset.month || 1);
+      state.selectedDate = `${state.selectedYear}-${String(state.selectedMonth).padStart(2, '0')}-01`;
+      state.view = 'monthly';
+      render();
+      break;
+    }
+
+    case 'open-create': {
+      state.detailTaskId = null;
+      state.settingsOpen = false;
+      state.formDraft = makeEmptyDraft({ date: target.dataset.date || state.selectedDate });
+      render();
+      break;
+    }
+
+    case 'open-create-directive': {
+      state.detailTaskId = null;
+      state.settingsOpen = false;
+      state.formDraft = makeEmptyDraft({ date: state.selectedDate, type: '지시사항' });
+      render();
+      break;
+    }
+
+    case 'open-edit': {
+      const task = state.data.tasks.find((t) => t.id === target.dataset.id);
+      if (!task) return;
+      if (!canActorEditTask(task, state.session)) {
+        showToast('작성자 본인만 수정할 수 있습니다.', 'error');
+        return;
+      }
+      state.detailTaskId = null;
+      const cloned = JSON.parse(JSON.stringify(task));
+      cloned.assignees = normalizePeopleList(cloned.assignees, cloned.assignee);
+      cloned.verifiers = normalizePeopleList(cloned.verifiers, cloned.verifier);
+      state.formDraft = cloned;
+      render();
+      break;
+    }
+
+    case 'toggle-draft-person': {
+      syncDraftFromFormElement();
+      if (!state.formDraft) return;
+      const key = target.dataset.target;
+      if (key !== 'assignees' && key !== 'verifiers') return;
+      const role = target.dataset.role || '';
+      const name = target.dataset.name || '';
+      state.formDraft[key] = togglePersonInList(state.formDraft[key], { role, name });
+      rerenderPeoplePicker(key);
+      break;
+    }
+
+    case 'add-manual-draft-person': {
+      syncDraftFromFormElement();
+      if (!state.formDraft) return;
+      const key = target.dataset.target;
+      if (key !== 'assignees' && key !== 'verifiers') return;
+      const roleEl = document.getElementById(`manual-${key}-role`);
+      const nameEl = document.getElementById(`manual-${key}-name`);
+      const role = String(roleEl?.value || '').trim();
+      const name = String(nameEl?.value || '').trim();
+      if (!name) {
+        showToast('이름을 입력해 주세요.', 'error');
+        nameEl?.focus();
+        return;
+      }
+      const cur = normalizePeopleList(state.formDraft[key]);
+      if (!cur.some((p) => p.role === role && p.name === name)) {
+        state.formDraft[key] = [...cur, { role, name }];
+      }
+      rerenderPeoplePicker(key);
+      break;
+    }
+
+    case 'open-detail': {
+      state.formDraft = null;
+      state.settingsOpen = false;
+      state.detailTaskId = target.dataset.id;
+      render();
+      break;
+    }
+
+    case 'close-modal': {
+      state.formDraft = null;
+      state.stashedDraft = null;
+      state.detailTaskId = null;
+      state.settingsOpen = false;
+      state.notificationsOpen = false;
+      state.editingRole = null;
+      state.editingStaffId = null;
+      state.editingAccountId = null;
+      render();
+      break;
+    }
+
+    case 'open-notifications': {
+      state.formDraft = null;
+      state.detailTaskId = null;
+      state.settingsOpen = false;
+      state.notificationsOpen = true;
+      state.notifPermission = getBrowserNotificationPermission();
+      render();
+      break;
+    }
+
+    case 'request-notif-permission': {
+      requestBrowserNotificationPermission().then((perm) => {
+        state.notifPermission = perm;
+        render();
+        if (perm === 'granted') {
+          showToast('앱 알림 수신이 허용되었습니다.', 'success');
+          showSystemNotification({
+            title: '진주장례식장 업무공유 알림 활성화',
+            body: '새 업무·지시사항·결재 요청 시 알림을 받습니다.',
+            tag: 'jinju-perm-ok',
+          });
+        } else if (perm === 'denied') {
+          showToast('브라우저 설정에서 알림이 차단되어 있습니다.', 'error');
+        }
+      });
+      break;
+    }
+
+    case 'test-notification': {
+      const item = createNotificationItem({
+        kind: 'approval',
+        title: '[테스트 알림] 진주장례식장 업무공유',
+        body: `${state.currentProfile.role || ''} ${state.currentProfile.name || ''}님 기기에서 알림이 정상 동작합니다.`.trim(),
+      });
+      pushNotifications([item]);
+      render();
+      break;
+    }
+
+    case 'mark-all-notifs-read': {
+      state.notifications = saveNotifications((state.notifications || []).map((n) => ({ ...n, read: true })));
+      render();
+      break;
+    }
+
+    case 'clear-notifs': {
+      state.notifications = saveNotifications([]);
+      render();
+      showToast('알림 내역을 비웠습니다.', 'info');
+      break;
+    }
+
+    case 'open-notif-item': {
+      const notifId = target.dataset.notifId;
+      const taskId = target.dataset.taskId;
+      state.notifications = saveNotifications(
+        (state.notifications || []).map((n) => (n.id === notifId ? { ...n, read: true } : n))
+      );
+      state.notificationsOpen = false;
+      if (taskId && (state.data.tasks || []).some((t) => t.id === taskId)) {
+        state.detailTaskId = taskId;
+      }
+      render();
+      break;
+    }
+
+    case 'logout': {
+      clearSession();
+      state.session = null;
+      state.loginError = '';
+      state.formDraft = null;
+      state.stashedDraft = null;
+      state.detailTaskId = null;
+      state.settingsOpen = false;
+      state.notificationsOpen = false;
+      state.editingRole = null;
+      state.editingStaffId = null;
+      state.editingAccountId = null;
+      render();
+      showToast('로그아웃되었습니다.', 'info');
+      break;
+    }
+
+    case 'manage-staff-from-form': {
+      syncDraftFromFormElement();
+      state.stashedDraft = state.formDraft;
+      state.formDraft = null;
+      state.settingsOpen = true;
+      state.settingsTab = 'staff';
+      state.editingRole = null;
+      state.editingStaffId = null;
+      render();
+      break;
+    }
+
+    case 'manage-types-from-form': {
+      syncDraftFromFormElement();
+      state.stashedDraft = state.formDraft;
+      state.formDraft = null;
+      state.settingsOpen = true;
+      state.settingsTab = 'types';
+      state.editingRole = null;
+      state.editingStaffId = null;
+      render();
+      break;
+    }
+
+    case 'return-to-draft': {
+      state.formDraft = state.stashedDraft;
+      state.stashedDraft = null;
+      state.settingsOpen = false;
+      state.editingRole = null;
+      state.editingStaffId = null;
+      render();
+      break;
+    }
+
+    case 'cycle-status': {
+      const idx = state.data.tasks.findIndex((t) => t.id === target.dataset.id);
+      if (idx === -1) return;
+      const cur = state.data.tasks[idx];
+      const nextStatus = TASK_STATUSES[(TASK_STATUSES.indexOf(cur.status) + 1) % TASK_STATUSES.length];
+      state.data.tasks[idx] = {
+        ...cur,
+        status: nextStatus,
+        updatedAt: new Date().toISOString(),
+        updatedBy: `${state.currentProfile.role} ${state.currentProfile.name}`.trim(),
+      };
+      render();
+      persistData(`진행상태가 '${nextStatus}'(으)로 변경되었습니다.`);
+      break;
+    }
+
+    case 'set-task-status': {
+      const idx = state.data.tasks.findIndex((t) => t.id === target.dataset.id);
+      if (idx === -1) return;
+      const nextStatus = target.dataset.status;
+      state.data.tasks[idx] = {
+        ...state.data.tasks[idx],
+        status: nextStatus,
+        updatedAt: new Date().toISOString(),
+        updatedBy: `${state.currentProfile.role} ${state.currentProfile.name}`.trim(),
+      };
+      render();
+      persistData(`상태가 '${nextStatus}'(으)로 저장되었습니다.`);
+      break;
+    }
+
+    case 'toggle-assignee-confirm': {
+      const idx = state.data.tasks.findIndex((t) => t.id === target.dataset.id);
+      if (idx === -1) return;
+      try {
+        const actor = state.session || state.currentProfile;
+        const nextTask = toggleAssigneeConfirmation(
+          state.data.tasks[idx],
+          actor,
+          target.dataset.role || '',
+          target.dataset.name || ''
+        );
+        state.data.tasks[idx] = nextTask;
+        const aSum = getAssigneeSummary(nextTask);
+        const mine = aSum.assignees.find(
+          (a) => a.name === (target.dataset.name || actor?.name)
+        );
+        render();
+        persistData(
+          mine?.confirmed
+            ? `담당자 ${mine.role} ${mine.name} 확인 (${aSum.confirmedCount}/${aSum.total})`.trim()
+            : '담당자 확인이 취소되었습니다.'
+        );
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      break;
+    }
+
+    case 'toggle-confirm': {
+      const idx = state.data.tasks.findIndex((t) => t.id === target.dataset.id);
+      if (idx === -1) return;
+      try {
+        const actor = state.session || state.currentProfile;
+        const nextTask = toggleVerifierConfirmation(
+          state.data.tasks[idx],
+          actor,
+          target.dataset.role || '',
+          target.dataset.name || ''
+        );
+        state.data.tasks[idx] = nextTask;
+        const vSum = getVerificationSummary(nextTask);
+        const mine = vSum.verifiers.find(
+          (v) => v.name === (target.dataset.name || actor?.name)
+        );
+        render();
+        persistData(
+          mine?.confirmed
+            ? `${mine.role} ${mine.name} 확인 완료 (${vSum.confirmedCount}/${vSum.total})`.trim()
+            : '확인 완료가 취소되었습니다.'
+        );
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      break;
+    }
+
+    case 'quick-approve': {
+      const idx = state.data.tasks.findIndex((t) => t.id === target.dataset.id);
+      if (idx === -1) return;
+      const task = state.data.tasks[idx];
+      const sum = getApprovalSummary(task);
+      if (!sum.currentStep) return;
+      try {
+        const actor = state.session || state.currentProfile;
+        state.data.tasks[idx] = applyApprovalAction(task, sum.currentStep.id, '승인', actor, '');
+        render();
+        persistData(`${sum.currentStep.stepLabel} 승인이 완료되었습니다.`);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      break;
+    }
+
+    case 'approve-step':
+    case 'hold-step': {
+      const idx = state.data.tasks.findIndex((t) => t.id === target.dataset.id);
+      if (idx === -1) return;
+      const stepId = target.dataset.stepId;
+      const comment = document.getElementById('approval-comment-input')?.value || '';
+      const act = action === 'approve-step' ? '승인' : '보류';
+      if (act === '보류' && !comment.trim()) {
+        showToast('보류 시 사유를 입력해 주세요.', 'error');
+        document.getElementById('approval-comment-input')?.focus();
+        return;
+      }
+      try {
+        const actor = state.session || state.currentProfile;
+        state.data.tasks[idx] = applyApprovalAction(
+          state.data.tasks[idx],
+          stepId,
+          act,
+          actor,
+          comment
+        );
+        render();
+        persistData(`결재가 '${act}' 처리되었습니다.`);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      break;
+    }
+
+    case 'resubmit-approval': {
+      const idx = state.data.tasks.findIndex((t) => t.id === target.dataset.id);
+      if (idx === -1) return;
+      if (!canActorDeleteTask(state.data.tasks[idx], state.session)) {
+        showToast('작성자 또는 관리자 계정만 재상신할 수 있습니다.', 'error');
+        return;
+      }
+      const actor = state.session || state.currentProfile;
+      state.data.tasks[idx] = resubmitApprovalLine(state.data.tasks[idx], actor);
+      render();
+      persistData('결재라인이 초기화되어 재상신되었습니다.');
+      break;
+    }
+
+    case 'delete-task': {
+      const task = state.data.tasks.find((t) => t.id === target.dataset.id);
+      if (!task) return;
+      if (!canActorDeleteTask(task, state.session)) {
+        showToast('작성자 또는 관리자 계정만 삭제할 수 있습니다.', 'error');
+        return;
+      }
+      if (!window.confirm(`"${task.title}" 항목을 삭제하시겠습니까?`)) return;
+      state.data.tasks = state.data.tasks.filter((t) => t.id !== task.id);
+      state.detailTaskId = null;
+      render();
+      persistData('업무가 삭제되었습니다.');
+      break;
+    }
+
+    case 'copy-share': {
+      const task = state.data.tasks.find((t) => t.id === target.dataset.id);
+      if (!task) return;
+      copyText(formatShareText(task), '업무공유 요약 텍스트가 복사되었습니다.');
+      break;
+    }
+
+    case 'set-draft-approval-mode': {
+      syncDraftFromFormElement();
+      if (!state.formDraft) return;
+      const enable = target.dataset.mode === 'on';
+      state.formDraft.useApprovalLine = enable;
+      if (enable && (!state.formDraft.approvalLine || state.formDraft.approvalLine.length === 0)) {
+        state.formDraft.approvalLine = buildDefaultApprovalLineForType(state.data, state.formDraft.type);
+        state.formDraft._approvalAutoApplied = true;
+      }
+      render();
+      break;
+    }
+
+    case 'apply-approval-tpl': {
+      syncDraftFromFormElement();
+      if (!state.formDraft) return;
+      state.formDraft.useApprovalLine = true;
+      state.formDraft.approvalLine =
+        target.dataset.tpl === 'typeDefault'
+          ? buildDefaultApprovalLineForType(state.data, state.formDraft.type)
+          : buildApprovalStepsFromTemplate(target.dataset.tpl, state.data);
+      state.formDraft._approvalAutoApplied = false;
+      render();
+      break;
+    }
+
+    case 'add-approval-staff-step': {
+      syncDraftFromFormElement();
+      if (!state.formDraft) return;
+      state.formDraft.useApprovalLine = true;
+      state.formDraft._approvalAutoApplied = false;
+      const role = target.dataset.role || '';
+      const name = target.dataset.name || '';
+      const line = state.formDraft.approvalLine || [];
+      const existingIdx = line.findIndex((st) => st.role === role && st.name === name);
+      if (existingIdx !== -1) {
+        line.splice(existingIdx, 1);
+      } else {
+        const emptyRoleMatch = line.find((st) => !String(st.name || '').trim() && st.role === role);
+        if (emptyRoleMatch) {
+          emptyRoleMatch.name = name;
+        } else {
+          const nextNum = line.length + 1;
+          line.push({
+            id: createId('step'),
+            stepLabel: `${nextNum}차 결재`,
+            role,
+            name,
+            status: '대기',
+            actedByRole: '',
+            actedByName: '',
+            comment: '',
+            actedAt: '',
+          });
+        }
+      }
+      state.formDraft.approvalLine = sortApprovalStepsByRole(line, state.data);
+      render();
+      break;
+    }
+
+    case 'add-approval-step': {
+      syncDraftFromFormElement();
+      if (!state.formDraft) return;
+      state.formDraft.useApprovalLine = true;
+      state.formDraft._approvalAutoApplied = false;
+      const roles = normalizeRoles(state.data);
+      const defaultRole = roles[0] || '';
+      const nextNum = (state.formDraft.approvalLine?.length || 0) + 1;
+      state.formDraft.approvalLine.push({
+        id: createId('step'),
+        stepLabel: `${nextNum}차 결재`,
+        role: defaultRole,
+        name: findDefaultNameByRole(defaultRole),
+        status: '대기',
+        actedByRole: '',
+        actedByName: '',
+        comment: '',
+        actedAt: '',
+      });
+      render();
+      break;
+    }
+
+    case 'remove-approval-step': {
+      syncDraftFromFormElement();
+      const idx = Number(target.dataset.idx);
+      if (!state.formDraft || Number.isNaN(idx)) return;
+      state.formDraft._approvalAutoApplied = false;
+      state.formDraft.approvalLine.splice(idx, 1);
+      state.formDraft.approvalLine = sortApprovalStepsByRole(state.formDraft.approvalLine, state.data);
+      render();
+      break;
+    }
+
+    case 'open-settings': {
+      state.formDraft = null;
+      state.stashedDraft = null;
+      state.detailTaskId = null;
+      state.settingsOpen = true;
+      state.settingsTab = target.dataset.tab || (state.session?.isAdmin ? 'accounts' : 'profile');
+      state.editingRole = null;
+      state.editingStaffId = null;
+      state.editingAccountId = null;
+      render();
+      break;
+    }
+
+    case 'set-settings-tab': {
+      state.settingsTab = target.dataset.tab || 'accounts';
+      state.editingRole = null;
+      state.editingStaffId = null;
+      state.editingAccountId = null;
+      render();
+      break;
+    }
+
+    case 'start-edit-account': {
+      state.editingAccountId = target.dataset.id || null;
+      state.editingRole = null;
+      state.editingStaffId = null;
+      render();
+      break;
+    }
+
+    case 'cancel-edit-account': {
+      state.editingAccountId = null;
+      render();
+      break;
+    }
+
+    case 'delete-account': {
+      if (!state.session?.isAdmin) return;
+      const accountId = target.dataset.id;
+      const acc = (state.data.accounts || []).find((a) => a.id === accountId);
+      if (acc && !window.confirm(`계정 "${acc.username}" (${acc.role} ${acc.name})을(를) 삭제하시겠습니까?`)) return;
+      try {
+        state.data = deleteAccount(state.data, accountId);
+        state.editingAccountId = null;
+        if (state.session.accountId === accountId) {
+          clearSession();
+          state.session = null;
+        }
+        render();
+        persistData(`계정 '${acc?.username || ''}'이(가) 삭제되었습니다.`);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      break;
+    }
+
+    case 'start-edit-role': {
+      state.editingRole = target.dataset.role || null;
+      state.editingStaffId = null;
+      render();
+      break;
+    }
+
+    case 'cancel-edit-role': {
+      state.editingRole = null;
+      render();
+      break;
+    }
+
+    case 'delete-role': {
+      const targetRole = target.dataset.role;
+      if (!targetRole) return;
+      if (!window.confirm(`"${targetRole}" 직책을 목록에서 삭제하시겠습니까? (기존 업무 기록은 유지됩니다)`)) return;
+      try {
+        state.data = deleteRole(state.data, targetRole);
+        state.editingRole = null;
+        render();
+        persistData(`직책 '${targetRole}'이(가) 삭제되었습니다.`);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      break;
+    }
+
+    case 'start-edit-staff': {
+      state.editingStaffId = target.dataset.id || null;
+      state.editingRole = null;
+      render();
+      break;
+    }
+
+    case 'cancel-edit-staff': {
+      state.editingStaffId = null;
+      render();
+      break;
+    }
+
+    case 'remove-staff': {
+      const id = target.dataset.id;
+      const member = (state.data.staffRoster || []).find((s) => s.id === id);
+      if (member && !window.confirm(`"${member.role} ${member.name}" 직원을 명부에서 삭제하시겠습니까?`)) return;
+      state.data.staffRoster = (state.data.staffRoster || []).filter((s) => s.id !== id);
+      state.editingStaffId = null;
+      render();
+      persistData('직원 명부가 업데이트되었습니다.');
+      break;
+    }
+
+    case 'toggle-type-custom-staff': {
+      const type = target.dataset.type;
+      const role = target.dataset.role || '';
+      const name = target.dataset.name || '';
+      if (!type) return;
+      const cfg = getTaskTypeConfig(state.data, type);
+      const existing = Array.isArray(cfg.customSteps) ? [...cfg.customSteps] : [];
+      const foundIdx = existing.findIndex((s) => s.role === role && s.name === name);
+      if (foundIdx !== -1) {
+        existing.splice(foundIdx, 1);
+      } else {
+        existing.push({ stepLabel: '', role, name });
+      }
+      const sorted = sortApprovalStepsByRole(existing, state.data).map((s) => ({
+        stepLabel: s.stepLabel,
+        role: s.role,
+        name: s.name,
+      }));
+      state.data = updateTaskTypeConfig(state.data, type, {
+        defaultTemplate: 'custom',
+        customSteps: sorted,
+      });
+      render();
+      persistData(`'${type}' 유형 기본 결재선이 업데이트되었습니다.`);
+      break;
+    }
+
+    case 'remove-type-custom-step': {
+      const type = target.dataset.type;
+      const idx = Number(target.dataset.idx);
+      if (!type || Number.isNaN(idx)) return;
+      const cfg = getTaskTypeConfig(state.data, type);
+      const nextSteps = sortApprovalStepsByRole(
+        (cfg.customSteps || []).filter((_, i) => i !== idx),
+        state.data
+      ).map((s) => ({ stepLabel: s.stepLabel, role: s.role, name: s.name }));
+      state.data = updateTaskTypeConfig(state.data, type, { customSteps: nextSteps });
+      render();
+      persistData(`'${type}' 유형 결재 단계가 삭제되었습니다.`);
+      break;
+    }
+
+    case 'delete-task-type': {
+      const targetType = target.dataset.type;
+      if (!targetType) return;
+      if (!window.confirm(`"${targetType}" 업무유형을 목록에서 삭제하시겠습니까? (기존 업무 기록은 유지됩니다)`)) return;
+      try {
+        state.data = deleteTaskTypeConfig(state.data, targetType);
+        render();
+        persistData(`업무유형 '${targetType}'이(가) 삭제되었습니다.`);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      break;
+    }
+
+    case 'export-json': {
+      const blob = new Blob([JSON.stringify(state.data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `진주장례식장_업무백업_${state.todayISO}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('백업 JSON 파일이 다운로드되었습니다.', 'success');
+      break;
+    }
+
+    case 'reset-demo-data': {
+      if (!state.session?.isAdmin) return;
+      if (!window.confirm('등록된 모든 업무와 직원 명부를 비우고 초기 상태로 되돌리시겠습니까? (기본 관리자 계정은 유지됩니다)')) return;
+      state.data = createInitialData(new Date());
+      render();
+      persistData('모든 데이터가 초기화되었습니다.');
+      break;
+    }
+
+    case 'copy-sql': {
+      copyText(SNIPPETS.supabaseSql, 'Supabase SQL이 복사되었습니다.');
+      break;
+    }
+
+    case 'copy-gs': {
+      copyText(SNIPPETS.appsScript, 'Google Apps Script 코드가 복사되었습니다.');
+      break;
+    }
+
+    case 'test-storage': {
+      const form = document.getElementById('storage-config-form');
+      if (!form) return;
+      const fd = new FormData(form);
+      const testCfg = {
+        mode: String(fd.get('mode') || 'auto'),
+        supabaseUrl: String(fd.get('supabaseUrl') || ''),
+        supabaseAnonKey: String(fd.get('supabaseAnonKey') || ''),
+        gsheetsWebAppUrl: String(fd.get('gsheetsWebAppUrl') || ''),
+      };
+      storage
+        .testConnection(testCfg)
+        .then((msg) => showToast(msg, 'success'))
+        .catch((err) => showToast(err.message, 'error'));
+      break;
+    }
+  }
+}
+
+function handleChange(e) {
+  const el = e.target;
+
+  if (el.id === 'daily-date-picker' && el.value) {
+    state.selectedDate = el.value;
+    const dt = parseDateISO(el.value);
+    state.selectedYear = dt.getFullYear();
+    state.selectedMonth = dt.getMonth() + 1;
+    render();
+    return;
+  }
+
+  if (el.id === 'filter-type') {
+    state.filters.type = el.value;
+    render();
+    return;
+  }
+  if (el.id === 'filter-category') {
+    state.filters.category = el.value;
+    render();
+    return;
+  }
+  if (el.id === 'filter-status') {
+    state.filters.status = el.value;
+    render();
+    return;
+  }
+
+  if (el.id === 'form-task-type') {
+    syncDraftFromFormElement();
+    if (!state.formDraft) return;
+    const nextType = el.value;
+    state.formDraft.type = nextType;
+    const cfg = getTaskTypeConfig(state.data, nextType);
+    if (cfg.approvalPolicy === 'required') {
+      state.formDraft.useApprovalLine = true;
+      if (
+        !state.formDraft.id ||
+        !state.formDraft.approvalLine ||
+        state.formDraft.approvalLine.length === 0 ||
+        state.formDraft._approvalAutoApplied
+      ) {
+        state.formDraft.approvalLine = buildDefaultApprovalLineForType(state.data, nextType);
+        state.formDraft._approvalAutoApplied = true;
+      }
+    } else {
+      state.formDraft.useApprovalLine = false;
+      if (!state.formDraft.id || state.formDraft._approvalAutoApplied) {
+        state.formDraft.approvalLine = [];
+      }
+      state.formDraft._approvalAutoApplied = false;
+    }
+    render();
+    return;
+  }
+
+  if (el.classList.contains('step-role-select') && state.formDraft) {
+    const idx = Number(el.dataset.idx);
+    const nextRole = el.value;
+    syncDraftFromFormElement();
+    if (!Number.isNaN(idx) && state.formDraft.approvalLine[idx]) {
+      state.formDraft.approvalLine[idx].role = nextRole;
+      state.formDraft.approvalLine[idx].name = findStaffNameForRole(state.data, nextRole);
+      state.formDraft.approvalLine = sortApprovalStepsByRole(state.formDraft.approvalLine, state.data);
+      state.formDraft._approvalAutoApplied = false;
+      render();
+    }
+    return;
+  }
+
+  if (el.classList.contains('step-staff-select') && state.formDraft) {
+    const idx = Number(el.dataset.idx);
+    const val = el.value || '';
+    syncDraftFromFormElement();
+    if (!Number.isNaN(idx) && state.formDraft.approvalLine[idx]) {
+      if (val.startsWith('__custom__:')) {
+        const [cRole, cName] = val.slice('__custom__:'.length).split('|');
+        state.formDraft.approvalLine[idx].role = cRole || '';
+        state.formDraft.approvalLine[idx].name = cName || '';
+      } else {
+        const [sRole, sName] = val.split('|');
+        state.formDraft.approvalLine[idx].role = sRole || '';
+        state.formDraft.approvalLine[idx].name = sName || '';
+      }
+      state.formDraft.approvalLine = sortApprovalStepsByRole(state.formDraft.approvalLine, state.data);
+      state.formDraft._approvalAutoApplied = false;
+      render();
+    }
+    return;
+  }
+
+  if (el.classList.contains('type-policy-select')) {
+    const type = el.dataset.type;
+    if (!type) return;
+    state.data = updateTaskTypeConfig(state.data, type, { approvalPolicy: el.value });
+    render();
+    persistData(`'${type}' 업무유형 결재 규칙이 변경되었습니다.`);
+    return;
+  }
+
+  if (el.classList.contains('type-template-select')) {
+    const type = el.dataset.type;
+    if (!type) return;
+    state.data = updateTaskTypeConfig(state.data, type, { defaultTemplate: el.value });
+    render();
+    persistData(`'${type}' 업무유형 기본 결재선이 변경되었습니다.`);
+    return;
+  }
+
+  if (el.id === 'account-staff-picker' && el.value) {
+    const [role, name] = el.value.split('|');
+    const form = document.getElementById('add-account-form');
+    if (form) {
+      const roleSelect = form.querySelector('[name="role"]');
+      const nameInput = form.querySelector('[name="name"]');
+      if (roleSelect) roleSelect.value = role;
+      if (nameInput) nameInput.value = name;
+    }
+    return;
+  }
+
+  if (el.id === 'profile-autologin-toggle') {
+    state.autoLoginEnabled = Boolean(el.checked);
+    saveAutoLoginPref(state.autoLoginEnabled);
+    if (state.session) {
+      const acc = (state.data.accounts || []).find((a) => a.id === state.session.accountId);
+      if (acc) saveSession(acc, { autoLogin: state.autoLoginEnabled });
+    }
+    showToast(
+      state.autoLoginEnabled ? '자동 로그인이 켜졌습니다.' : '자동 로그인이 해제되었습니다 (브라우저 종료 시 로그아웃).',
+      'info'
+    );
+    return;
+  }
+
+  if (el.id === 'toggle-notif-sound') {
+    state.notifPrefs = { ...state.notifPrefs, soundEnabled: Boolean(el.checked) };
+    saveNotificationPrefs(state.notifPrefs);
+    return;
+  }
+
+  if (el.id === 'storage-mode-select') {
+    const supa = document.getElementById('supabase-fields');
+    const gs = document.getElementById('gsheets-fields');
+    if (supa) supa.classList.toggle('is-hidden', el.value !== 'supabase');
+    if (gs) gs.classList.toggle('is-hidden', el.value !== 'gsheets');
+    return;
+  }
+
+  if (el.id === 'import-json-input' && el.files?.[0]) {
+    const file = el.files[0];
+    file
+      .text()
+      .then((text) => {
+        const parsed = JSON.parse(text);
+        if (!parsed || !Array.isArray(parsed.tasks)) {
+          throw new Error('올바른 진주장례식장 백업 JSON 파일이 아닙니다.');
+        }
+        state.data = ensureDefaultAccounts(parsed);
+        state.data.roles = normalizeRoles(state.data);
+        state.data.taskTypeConfigs = normalizeTaskTypeConfigs(state.data);
+        render();
+        return persistData('백업 데이터를 성공적으로 불러왔습니다.');
+      })
+      .catch((err) => showToast(err.message, 'error'));
+  }
+}
+
+function handleInput(e) {
+  const el = e.target;
+  if (el.id === 'filter-search') {
+    const selStart = el.selectionStart;
+    state.filters.search = el.value;
+    render();
+    const nextInput = document.getElementById('filter-search');
+    if (nextInput) {
+      nextInput.focus();
+      if (typeof selStart === 'number') {
+        nextInput.setSelectionRange(selStart, selStart);
+      }
+    }
+  }
+}
+
+async function handleSubmit(e) {
+  e.preventDefault();
+  const form = e.target;
+
+  if (form.id === 'login-form') {
+    const fd = new FormData(form);
+    const username = String(fd.get('username') || '').trim();
+    const password = String(fd.get('password') || '');
+    const autoLogin = Boolean(form.querySelector('[name="autoLogin"]')?.checked);
+    try {
+      const account = authenticateAccount(state.data, username, password);
+      state.loginError = '';
+      state.autoLoginEnabled = autoLogin;
+      saveAutoLoginPref(autoLogin);
+      state.session = {
+        accountId: account.id,
+        username: account.username,
+        role: account.role,
+        name: account.name,
+        isAdmin: Boolean(account.isAdmin),
+      };
+      saveSession(account, { autoLogin });
+      state.currentProfile = { role: account.role, name: account.name };
+      saveCurrentProfile(state.currentProfile);
+      render();
+      showToast(`${account.role} ${account.name}님 환영합니다.`, 'success');
+    } catch (err) {
+      state.loginError = err.message;
+      render();
+    }
+    return;
+  }
+
+  if (form.id === 'add-account-form') {
+    if (!state.session?.isAdmin) return;
+    const fd = new FormData(form);
+    const username = String(fd.get('username') || '').trim();
+    const password = String(fd.get('password') || '');
+    const role = String(fd.get('role') || '').trim();
+    const name = String(fd.get('name') || '').trim();
+    const isAdmin = Boolean(form.querySelector('[name="isAdmin"]')?.checked);
+    const syncToRoster = Boolean(form.querySelector('[name="syncToRoster"]')?.checked);
+    try {
+      state.data = createAccount(state.data, { username, password, role, name, isAdmin, syncToRoster });
+      render();
+      await persistData(`계정 '${username}' (${role} ${name})이(가) 생성되었습니다.`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+    return;
+  }
+
+  if (form.id === 'edit-account-form') {
+    if (!state.session?.isAdmin) return;
+    const fd = new FormData(form);
+    const accountId = form.dataset.id;
+    const username = String(fd.get('username') || '').trim();
+    const password = String(fd.get('password') || '');
+    const role = String(fd.get('role') || '').trim();
+    const name = String(fd.get('name') || '').trim();
+    const isAdmin = Boolean(form.querySelector('[name="isAdmin"]')?.checked);
+    const active = Boolean(form.querySelector('[name="active"]')?.checked);
+    try {
+      state.data = updateAccount(state.data, accountId, {
+        username,
+        password,
+        role,
+        name,
+        isAdmin,
+        active,
+      });
+      if (state.session.accountId === accountId) {
+        const updatedAcc = state.data.accounts.find((a) => a.id === accountId);
+        if (updatedAcc) {
+          state.session = {
+            ...state.session,
+            username: updatedAcc.username,
+            role: updatedAcc.role,
+            name: updatedAcc.name,
+            isAdmin: Boolean(updatedAcc.isAdmin),
+          };
+          saveSession(updatedAcc);
+          state.currentProfile = { role: updatedAcc.role, name: updatedAcc.name };
+          saveCurrentProfile(state.currentProfile);
+        }
+      }
+      state.editingAccountId = null;
+      render();
+      await persistData(`계정 '${username}' 정보가 수정되었습니다.`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+    return;
+  }
+
+  if (form.id === 'change-own-password-form') {
+    if (!state.session) return;
+    const fd = new FormData(form);
+    const currentPassword = String(fd.get('currentPassword') || '');
+    const newPassword = String(fd.get('newPassword') || '');
+    const confirmPassword = String(fd.get('confirmPassword') || '');
+    if (newPassword !== confirmPassword) {
+      showToast('새 비밀번호와 확인이 일치하지 않습니다.', 'error');
+      return;
+    }
+    try {
+      state.data = changeOwnPassword(state.data, state.session.accountId, currentPassword, newPassword);
+      render();
+      await persistData('비밀번호가 변경되었습니다.');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+    return;
+  }
+
+  if (form.id === 'task-form') {
+    syncDraftFromFormElement();
+    const d = state.formDraft;
+    if (!d.title.trim()) {
+      showToast('제목을 입력해 주세요.', 'error');
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const editorName = `${state.currentProfile.role} ${state.currentProfile.name}`.trim();
+    const cleanApproval = d.useApprovalLine
+      ? (d.approvalLine || []).filter((s) => s.stepLabel.trim() || s.role.trim() || s.name.trim())
+      : [];
+
+    const assigneesList = normalizePeopleList(d.assignees);
+    const verifiersList = normalizePeopleList(d.verifiers);
+    const assigneeSummary = summarizePeopleList(assigneesList);
+    const verifierSummary = summarizePeopleList(verifiersList);
+
+    if (d.id) {
+      const idx = state.data.tasks.findIndex((t) => t.id === d.id);
+      if (idx !== -1) {
+        const prev = state.data.tasks[idx];
+        if (!canActorEditTask(prev, state.session)) {
+          showToast('작성자 본인만 수정할 수 있습니다.', 'error');
+          state.formDraft = null;
+          render();
+          return;
+        }
+        const prevAssignees = normalizeAssignees(prev);
+        const mergedAssignees = assigneesList.map((a) => {
+          const existing = prevAssignees.find((pa) => pa.name === a.name && pa.role === a.role);
+          return existing
+            ? { ...a, confirmed: existing.confirmed, confirmedAt: existing.confirmedAt }
+            : { ...a, confirmed: false, confirmedAt: '' };
+        });
+        const prevVerifiers = normalizeVerifiers(prev);
+        const mergedVerifiers = verifiersList.map((v) => {
+          const existing = prevVerifiers.find((pv) => pv.name === v.name && pv.role === v.role);
+          return existing
+            ? { ...v, confirmed: existing.confirmed, confirmedAt: existing.confirmedAt }
+            : { ...v, confirmed: false, confirmedAt: '' };
+        });
+        const allConfirmed = mergedVerifiers.length > 0 && mergedVerifiers.every((v) => v.confirmed);
+        state.data.tasks[idx] = {
+          ...prev,
+          date: d.date,
+          type: d.type,
+          category: d.category,
+          priority: d.priority,
+          status: d.status,
+          title: d.title.trim(),
+          location: d.location.trim(),
+          content: d.content.trim(),
+          author: d.author,
+          assignees: mergedAssignees,
+          verifiers: mergedVerifiers,
+          assignee: assigneeSummary,
+          verifier: verifierSummary,
+          verifierConfirmed: allConfirmed,
+          verifierConfirmedAt: allConfirmed ? prev.verifierConfirmedAt || nowIso : '',
+          useApprovalLine: d.useApprovalLine && cleanApproval.length > 0,
+          approvalLine: cleanApproval,
+          updatedAt: nowIso,
+          updatedBy: editorName,
+        };
+      }
+    } else {
+      const initialAssignees = assigneesList.map((a) => ({
+        ...a,
+        confirmed: false,
+        confirmedAt: '',
+      }));
+      const initialVerifiers = verifiersList.map((v) => ({
+        ...v,
+        confirmed: false,
+        confirmedAt: '',
+      }));
+      const newTask = {
+        id: createId('task'),
+        date: d.date,
+        type: d.type,
+        category: d.category,
+        priority: d.priority,
+        status: d.status,
+        title: d.title.trim(),
+        location: d.location.trim(),
+        content: d.content.trim(),
+        author: d.author,
+        assignees: initialAssignees,
+        verifiers: initialVerifiers,
+        assignee: assigneeSummary,
+        verifier: verifierSummary,
+        verifierConfirmed: false,
+        verifierConfirmedAt: '',
+        useApprovalLine: d.useApprovalLine && cleanApproval.length > 0,
+        approvalLine: cleanApproval,
+        comments: [],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        updatedBy: editorName,
+      };
+      state.data.tasks.unshift(newTask);
+    }
+
+    state.selectedDate = d.date;
+    const dt = parseDateISO(d.date);
+    state.selectedYear = dt.getFullYear();
+    state.selectedMonth = dt.getMonth() + 1;
+    state.formDraft = null;
+    render();
+    await persistData(d.id ? '업무가 수정되었습니다.' : '새 업무가 등록되었습니다.');
+    return;
+  }
+
+  if (form.id === 'comment-form') {
+    const taskId = form.dataset.id;
+    const input = document.getElementById('comment-input');
+    const text = input?.value.trim();
+    if (!text) return;
+    const idx = state.data.tasks.findIndex((t) => t.id === taskId);
+    if (idx === -1) return;
+    const task = state.data.tasks[idx];
+    const nextComments = [
+      ...(task.comments || []),
+      {
+        id: createId('cmt'),
+        role: state.currentProfile.role,
+        name: state.currentProfile.name,
+        text,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    state.data.tasks[idx] = {
+      ...task,
+      comments: nextComments,
+      updatedAt: new Date().toISOString(),
+      updatedBy: `${state.currentProfile.role} ${state.currentProfile.name}`.trim(),
+    };
+    render();
+    await persistData('전달사항이 등록되었습니다.');
+    return;
+  }
+
+  if (form.id === 'profile-form') {
+    const fd = new FormData(form);
+    const nextProfile = {
+      role: String(fd.get('role') || '직원'),
+      name: String(fd.get('name') || '').trim() || '담당자',
+    };
+    state.currentProfile = nextProfile;
+    saveCurrentProfile(nextProfile);
+    render();
+    showToast(`접속자가 '${nextProfile.role} ${nextProfile.name}'(으)로 변경되었습니다.`, 'success');
+    return;
+  }
+
+  if (form.id === 'add-role-form') {
+    const fd = new FormData(form);
+    const roleName = String(fd.get('roleName') || '').trim();
+    try {
+      state.data = addRole(state.data, roleName);
+      render();
+      await persistData(`직책 '${roleName}'이(가) 추가되었습니다.`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+    return;
+  }
+
+  if (form.id === 'edit-role-form') {
+    const fd = new FormData(form);
+    const oldRole = form.dataset.oldRole;
+    const newRole = String(fd.get('newRole') || '').trim();
+    const updateExisting = Boolean(form.querySelector('[name="updateExisting"]')?.checked);
+    try {
+      state.data = renameRole(state.data, oldRole, newRole, { updateExistingTasks: updateExisting });
+      if (state.currentProfile.role === oldRole) {
+        state.currentProfile = { ...state.currentProfile, role: newRole };
+        saveCurrentProfile(state.currentProfile);
+      }
+      if (state.session && state.session.role === oldRole) {
+        state.session = { ...state.session, role: newRole };
+        const matchedAcc = (state.data.accounts || []).find((a) => a.id === state.session.accountId);
+        if (matchedAcc) saveSession(matchedAcc);
+      }
+      state.editingRole = null;
+      render();
+      await persistData(`직책이 '${oldRole}' → '${newRole}'(으)로 수정되었습니다.`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+    return;
+  }
+
+  if (form.id === 'edit-staff-form') {
+    const fd = new FormData(form);
+    const staffId = form.dataset.id;
+    const prevMember = (state.data.staffRoster || []).find((s) => s.id === staffId);
+    const role = String(fd.get('role') || '').trim();
+    const name = String(fd.get('name') || '').trim();
+    const updateExisting = Boolean(form.querySelector('[name="updateExisting"]')?.checked);
+    try {
+      state.data = updateStaffMember(
+        state.data,
+        staffId,
+        { role, name },
+        { updateExistingTasks: updateExisting }
+      );
+      if (
+        prevMember &&
+        state.currentProfile.name === prevMember.name &&
+        state.currentProfile.role === prevMember.role
+      ) {
+        state.currentProfile = { role, name };
+        saveCurrentProfile(state.currentProfile);
+      }
+      if (
+        prevMember &&
+        state.session &&
+        state.session.name === prevMember.name &&
+        state.session.role === prevMember.role
+      ) {
+        state.session = { ...state.session, role, name };
+        const matchedAcc = (state.data.accounts || []).find((a) => a.id === state.session.accountId);
+        if (matchedAcc) saveSession(matchedAcc);
+      }
+      state.editingStaffId = null;
+      render();
+      await persistData(`직원 정보가 '${role} ${name}'(으)로 수정되었습니다.`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+    return;
+  }
+
+  if (form.id === 'add-staff-form') {
+    const fd = new FormData(form);
+    const role = String(fd.get('role') || '').trim();
+    const name = String(fd.get('name') || '').trim();
+    if (!name) return;
+    const roles = normalizeRoles(state.data);
+    state.data.roles = roles.includes(role) ? roles : [...roles, role];
+    state.data.staffRoster = [...(state.data.staffRoster || []), { id: createId('st'), role, name }];
+    render();
+    await persistData(`직원 '${role} ${name}'이(가) 명부에 추가되었습니다.`);
+    return;
+  }
+
+  if (form.id === 'add-task-type-form') {
+    const fd = new FormData(form);
+    const typeName = String(fd.get('typeName') || '').trim();
+    const approvalPolicy = String(fd.get('approvalPolicy') || 'optional');
+    try {
+      state.data = addTaskTypeConfig(state.data, {
+        type: typeName,
+        approvalPolicy,
+        defaultTemplate: 'twoStep',
+      });
+      render();
+      await persistData(`업무유형 '${typeName}'이(가) 추가되었습니다.`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+    return;
+  }
+
+  if (form.id === 'storage-config-form') {
+    const fd = new FormData(form);
+    const nextCfg = saveStorageConfig({
+      mode: String(fd.get('mode') || 'auto'),
+      supabaseUrl: String(fd.get('supabaseUrl') || '').trim(),
+      supabaseAnonKey: String(fd.get('supabaseAnonKey') || '').trim(),
+      gsheetsWebAppUrl: String(fd.get('gsheetsWebAppUrl') || '').trim(),
+    });
+    state.storageConfig = nextCfg;
+    state.data = ensureDefaultAccounts(await storage.init());
+    state.data.roles = normalizeRoles(state.data);
+    state.data.taskTypeConfigs = normalizeTaskTypeConfigs(state.data);
+    state.backendLabel = storage.getBackendLabel();
+    render();
+    if (storage.lastSyncError) {
+      showToast(`연결 오류로 로컬 모드로 전환됨: ${storage.lastSyncError}`, 'error');
+    } else {
+      showToast(`${state.backendLabel} 연결 및 동기화 완료!`, 'success');
+    }
+  }
+}
+
+async function bootstrap() {
+  document.addEventListener('click', handleClick);
+  document.addEventListener('change', handleChange);
+  document.addEventListener('input', handleInput);
+  document.addEventListener('submit', handleSubmit);
+
+  document.addEventListener('keydown', (e) => {
+    if (
+      e.key === 'Escape' &&
+      (state.formDraft || state.detailTaskId || state.settingsOpen || state.notificationsOpen)
+    ) {
+      state.formDraft = null;
+      state.detailTaskId = null;
+      state.settingsOpen = false;
+      state.notificationsOpen = false;
+      render();
+    }
+  });
+
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && window.location.protocol !== 'file:') {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+
+  state.data = ensureDefaultAccounts(await storage.init());
+  state.data.roles = normalizeRoles(state.data);
+  state.data.taskTypeConfigs = normalizeTaskTypeConfigs(state.data);
+  state.backendLabel = storage.getBackendLabel();
+
+  const savedSession = loadSession();
+  if (savedSession) {
+    const matched = (state.data.accounts || []).find(
+      (a) => a.id === savedSession.accountId && a.active !== false
+    );
+    if (matched) {
+      state.session = {
+        accountId: matched.id,
+        username: matched.username,
+        role: matched.role,
+        name: matched.name,
+        isAdmin: Boolean(matched.isAdmin),
+      };
+      state.currentProfile = { role: matched.role, name: matched.name };
+      saveCurrentProfile(state.currentProfile);
+    } else {
+      clearSession();
+      state.session = null;
+    }
+  }
+
+  render();
+
+  setInterval(pollRemoteUpdates, 15000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      pollRemoteUpdates();
+    }
+  });
+}
+
+bootstrap();
