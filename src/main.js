@@ -123,6 +123,12 @@ const state = {
   editingRole: null,
   editingStaffId: null,
   editingAccountId: null,
+  pwaInstallPrompt: null,
+  pwaInstalled:
+    typeof window !== 'undefined' &&
+    (window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true),
+  isIosBrowser:
+    typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent || ''),
   toast: null,
 };
 
@@ -313,6 +319,11 @@ function render() {
           <button type="button" id="sync-status-pill" class="sync-pill" data-action="open-settings" data-tab="storage" title="저장소 설정 및 무료 클라우드 안내">
             ${icon('cloud', 'icon-sm')}<span>${escapeHtml(state.backendLabel)}</span>
           </button>
+          ${
+            state.pwaInstallPrompt && !state.pwaInstalled
+              ? `<button type="button" class="header-install-btn" data-action="install-pwa" title="홈 화면에 앱 설치">앱 설치</button>`
+              : ''
+          }
           <button type="button" class="icon-btn bell-btn" data-action="open-notifications" aria-label="앱 알림함" title="앱 알림함">
             ${icon('bell', 'icon-sm')}
             ${unreadNotifs > 0 ? `<em class="bell-badge">${unreadNotifs > 9 ? '9+' : unreadNotifs}</em>` : ''}
@@ -1277,6 +1288,28 @@ function handleClick(e) {
       break;
     }
 
+    case 'install-pwa': {
+      const promptEvent = state.pwaInstallPrompt;
+      if (!promptEvent) {
+        showToast('브라우저 메뉴(⋮)에서 [앱 설치] 또는 [홈 화면에 추가]를 선택해 주세요.', 'info');
+        return;
+      }
+      promptEvent.prompt();
+      promptEvent.userChoice
+        .then((choice) => {
+          if (choice?.outcome === 'accepted') {
+            state.pwaInstallPrompt = null;
+            state.pwaInstalled = true;
+            showToast('진주업무공유 앱 설치를 시작합니다.', 'success');
+          } else {
+            showToast('앱 설치가 취소되었습니다. 설정에서 언제든 다시 설치할 수 있습니다.', 'info');
+          }
+          render();
+        })
+        .catch(() => {});
+      break;
+    }
+
     case 'test-storage': {
       const form = document.getElementById('storage-config-form');
       if (!form) return;
@@ -1907,6 +1940,20 @@ async function bootstrap() {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
 
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      state.pwaInstallPrompt = e;
+      render();
+    });
+    window.addEventListener('appinstalled', () => {
+      state.pwaInstallPrompt = null;
+      state.pwaInstalled = true;
+      render();
+      showToast('진주업무공유 앱이 홈 화면에 설치되었습니다.', 'success');
+    });
+  }
+
   state.data = ensureDefaultAccounts(await storage.init());
   state.data.roles = normalizeRoles(state.data);
   state.data.taskTypeConfigs = normalizeTaskTypeConfigs(state.data);
@@ -1930,6 +1977,15 @@ async function bootstrap() {
     } else {
       clearSession();
       state.session = null;
+    }
+  }
+
+  if (state.session && typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('view') === 'approval') {
+      state.view = 'approval';
+    } else if (params.get('action') === 'create') {
+      state.formDraft = makeEmptyDraft({ date: state.selectedDate });
     }
   }
 

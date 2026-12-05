@@ -217,8 +217,8 @@ export async function showSystemNotification({ title, body, tag = 'jinju-worksha
 
   const options = {
     body: body || '',
-    icon: './assets/icon.svg',
-    badge: './assets/icon.svg',
+    icon: './assets/icon-192.png',
+    badge: './assets/icon-192.png',
     tag,
     renotify: true,
     data: { taskId },

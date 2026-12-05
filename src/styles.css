@@ -2563,3 +2563,49 @@ button {
   padding-top: 4px;
   border-top: 1px dashed var(--border);
 }
+
+/* PWA Install Card & Header Button */
+.header-install-btn {
+  border: 1px solid #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pwa-install-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.pwa-install-card.is-installed {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+}
+
+.pwa-install-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 180px;
+}
+
+.pwa-install-text strong {
+  font-size: 0.85rem;
+  color: var(--primary);
+}
+
+.pwa-install-btn {
+  white-space: nowrap;
+}

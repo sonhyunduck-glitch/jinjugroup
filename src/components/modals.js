@@ -660,6 +660,54 @@ export function renderTaskDetailModal(state) {
   `;
 }
 
+export function renderPwaInstallCard(state, { compact = false } = {}) {
+  if (state.pwaInstalled) {
+    if (compact) return '';
+    return `
+      <div class="pwa-install-card is-installed">
+        <div class="pwa-install-text">
+          <strong>앱(PWA) 모드로 실행 중</strong>
+          <span class="muted">홈 화면에서 바로 실행되는 독립 앱 상태입니다.</span>
+        </div>
+        <span class="badge badge-handover">설치됨</span>
+      </div>
+    `;
+  }
+
+  if (state.pwaInstallPrompt) {
+    return `
+      <div class="pwa-install-card">
+        <div class="pwa-install-text">
+          <strong>휴대폰·PC 앱으로 설치하기</strong>
+          <span class="muted">홈 화면에 아이콘을 추가해 일반 앱처럼 빠르게 열고 알림을 받을 수 있습니다.</span>
+        </div>
+        <button type="button" class="btn-primary btn-sm pwa-install-btn" data-action="install-pwa">앱 설치하기</button>
+      </div>
+    `;
+  }
+
+  if (state.isIosBrowser) {
+    return `
+      <div class="pwa-install-card">
+        <div class="pwa-install-text">
+          <strong>아이폰 · iPad 홈 화면에 앱 추가</strong>
+          <span class="muted">Safari 하단 <strong>공유(↑)</strong> 버튼 → <strong>[홈 화면에 추가]</strong>를 누르면 앱으로 설치됩니다.</span>
+        </div>
+      </div>
+    `;
+  }
+
+  if (compact) return '';
+  return `
+    <div class="pwa-install-card">
+      <div class="pwa-install-text">
+        <strong>모바일 · PC 앱 설치 (PWA)</strong>
+        <span class="muted">크롬/엣지 브라우저 메뉴(⋮)에서 <strong>[앱 설치]</strong> 또는 <strong>[홈 화면에 추가]</strong>를 선택하면 앱처럼 실행할 수 있습니다.</span>
+      </div>
+    </div>
+  `;
+}
+
 export function renderLoginScreen(state) {
   return `
     <div class="login-shell">
@@ -701,6 +749,7 @@ export function renderLoginScreen(state) {
           <span class="muted">저장소: ${escapeHtml(state.backendLabel)}</span>
           <button type="button" class="btn-chip" data-action="open-settings" data-tab="storage">저장소 연결 설정</button>
         </div>
+        ${renderPwaInstallCard(state, { compact: true })}
         <p class="login-help">계정 발급 및 비밀번호 문의는 관리자에게 요청해 주세요.</p>
       </div>
     </div>
@@ -1161,6 +1210,11 @@ export function renderSettingsModal(state) {
             </section>
 
             <section class="settings-card">
+              <h3>앱 설치 (PWA · 홈 화면 추가)</h3>
+              ${renderPwaInstallCard(state)}
+            </section>
+
+            <section class="settings-card">
               <h3>데이터 백업 · 복원 (JSON)</h3>
               <p class="muted">현재 저장된 모든 일자별/월별/연별 업무 및 결재 데이터를 파일로 보관하거나 복원합니다.</p>
               <div class="backup-actions">
@@ -1312,7 +1366,7 @@ export function renderNotificationsModal(state) {
                 <span>새 업무·결재 알림음 켜기</span>
               </label>
             </div>
-            <p class="muted">모바일에서는 브라우저 메뉴의 <strong>[홈 화면에 추가 / 앱 설치]</strong>를 선택하면 일반 앱처럼 실행·알림을 받을 수 있습니다.</p>
+            ${renderPwaInstallCard(state)}
           </section>
 
           <section class="settings-card">
