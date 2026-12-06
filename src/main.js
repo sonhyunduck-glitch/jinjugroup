@@ -418,7 +418,9 @@ function render() {
       <div class="sticky-top-shell">
         <header class="top-header">
           <div class="brand-area">
-            <div class="brand-mark" aria-hidden="true">진주</div>
+            <div class="brand-mark" aria-hidden="true">
+              <img class="brand-logo-img" src="./assets/jinju-logo.png" alt="진주장례식장 로고" />
+            </div>
             <div class="brand-text">
               <h1>진주장례식장 업무공유</h1>
               <p class="brand-sub">일·월·연 업무관리 및 지시사항 결재</p>
