@@ -4,7 +4,7 @@
  * - 백그라운드 Web Push 수신 (앱이 완전히 닫혀 있어도 OS 알림·소리·진동 표시)
  */
 
-const CACHE_NAME = 'jinju-pwa-v8';
+const CACHE_NAME = 'jinju-pwa-v9';
 const APP_SHELL_URLS = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const APP_SHELL_URLS = [
   './src/utils/auth.js',
   './src/utils/date.js',
   './src/utils/dom.js',
+  './src/utils/funeralStatus.js',
   './src/utils/notifications.js',
   './src/utils/seed.js',
   './src/utils/taskLogic.js',
@@ -61,9 +62,9 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/')) return;
 
-  // Network-first with cache fallback so updates arrive promptly and offline launches work
+  // Network-first bypassing HTTP cache (GitHub Pages 10m max-age) so mobile updates apply immediately
   event.respondWith(
-    fetch(req)
+    fetch(req.url, { cache: 'no-cache', credentials: req.credentials })
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const clone = res.clone();

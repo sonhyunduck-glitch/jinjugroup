@@ -4,6 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { ensureDefaultAccounts } from './src/utils/auth.js';
+import { YEDAM_DASHBOARD_URL, parseYedamDashboardHtml } from './src/utils/funeralStatus.js';
 import { createInitialData } from './src/utils/seed.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -110,6 +111,33 @@ export function createAppServer({ dbPath = DB_FILE, rootDir = __dirname } = {}) 
 
       if (pathname === '/api/health' && req.method === 'GET') {
         return sendJson(res, 200, { ok: true, service: 'jinju-funeral-workshare' });
+      }
+
+      if (pathname === '/api/funeral-status' && req.method === 'GET') {
+        try {
+          const upstream = await fetch(YEDAM_DASHBOARD_URL, {
+            headers: { 'Cache-Control': 'no-cache' },
+          });
+          if (!upstream.ok) {
+            return sendJson(res, 502, {
+              ok: false,
+              error: `현황판 서버 응답 오류 (HTTP ${upstream.status})`,
+            });
+          }
+          const html = await upstream.text();
+          const rooms = parseYedamDashboardHtml(html);
+          return sendJson(res, 200, {
+            ok: true,
+            fetchedAt: new Date().toISOString(),
+            count: rooms.length,
+            rooms,
+          });
+        } catch (err) {
+          return sendJson(res, 502, {
+            ok: false,
+            error: err?.message || '현황판 조회 실패',
+          });
+        }
       }
 
       if (pathname === '/api/db' && req.method === 'GET') {

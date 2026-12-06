@@ -11,6 +11,7 @@ import {
   getYearMonthPrefix,
 } from '../utils/date.js';
 import { escapeHtml, icon } from '../utils/dom.js';
+import { YEDAM_DASHBOARD_URL } from '../utils/funeralStatus.js';
 import {
   CATEGORIES,
   TASK_STATUSES,
@@ -753,6 +754,151 @@ export function renderApprovalQueueView(state) {
           }
         </div>
       </div>
+    </div>
+  `;
+}
+
+export function renderFuneralStatusView(state) {
+  const fsState = state.funeralStatus || {};
+  const rooms = Array.isArray(fsState.rooms) ? fsState.rooms : [];
+  const fetchedLabel = fsState.fetchedAt ? formatTimestamp(fsState.fetchedAt) : '조회 전';
+
+  return `
+    <div class="view-section">
+      <div class="date-nav-bar">
+        <div class="date-nav-controls">
+          <h2 class="period-title">상가현황 (실시간 빈소)</h2>
+          <span class="badge badge-directive">${rooms.length}개 빈소</span>
+        </div>
+        <div class="date-nav-actions">
+          <span class="muted funeral-sync-time">업데이트: ${escapeHtml(fetchedLabel)} (15초 자동갱신)</span>
+          <button type="button" class="btn-secondary btn-sm" data-action="refresh-funeral-status" ${fsState.loading ? 'disabled' : ''}>
+            ${icon('refresh', 'icon-sm')}
+            <span>${fsState.loading ? '조회 중...' : '새로고침'}</span>
+          </button>
+          <a class="btn-chip funeral-ext-link" href="${escapeHtml(YEDAM_DASHBOARD_URL)}" target="_blank" rel="noopener noreferrer">
+            원본 현황판
+          </a>
+        </div>
+      </div>
+
+      ${
+        fsState.needsEdgeDeploy
+          ? `
+        <div class="settings-card funeral-fallback-card">
+          <p class="notif-guide-box">
+            <strong>모바일 최적화 카드 보기 준비 안내:</strong> Supabase Edge Function(<code>funeral-status</code>)을 배포하시면 모바일 화면에 딱 맞는 카드로 자동 변환됩니다. 배포 전까지는 아래 원본 현황판 또는 [원본 현황판] 버튼으로 바로 확인하실 수 있습니다.
+          </p>
+          <div class="funeral-iframe-wrap">
+            <iframe
+              class="funeral-iframe"
+              src="${escapeHtml(YEDAM_DASHBOARD_URL)}"
+              title="진주장례식장 실시간 빈소 현황"
+              loading="lazy"
+            ></iframe>
+          </div>
+        </div>
+      `
+          : fsState.error && rooms.length === 0
+            ? `
+        <div class="empty-state">
+          <p>${escapeHtml(fsState.error)}</p>
+          <div class="manage-row-actions" style="justify-content:center; margin-top:10px;">
+            <button type="button" class="btn-primary btn-sm" data-action="refresh-funeral-status">다시 불러오기</button>
+            <a class="btn-secondary btn-sm" href="${escapeHtml(YEDAM_DASHBOARD_URL)}" target="_blank" rel="noopener noreferrer">원본 현황판 열기</a>
+          </div>
+        </div>
+      `
+            : fsState.loading && rooms.length === 0
+              ? `<div class="empty-state"><p>실시간 상가현황을 불러오는 중입니다...</p></div>`
+              : rooms.length === 0
+                ? `<div class="empty-state"><p>현재 진행 중인 상가/빈소 정보가 없습니다.</p></div>`
+                : `
+        <div class="funeral-room-grid">
+          ${rooms
+            .map(
+              (r) => `
+            <article class="funeral-room-card tone-${escapeHtml(r.stateTone)}">
+              <div class="funeral-room-head tone-${escapeHtml(r.stateTone)}">
+                <h3>${escapeHtml(r.room)}</h3>
+                <span class="funeral-state-pill">${escapeHtml(r.stateLabel)}</span>
+              </div>
+
+              <div class="funeral-room-body">
+                <div class="funeral-top-split">
+                  ${
+                    r.photoUrl
+                      ? `<img class="funeral-photo" src="${escapeHtml(r.photoUrl)}" alt="${escapeHtml(r.deceased || r.room)} 영정사진" loading="lazy" />`
+                      : ''
+                  }
+                  <dl class="funeral-info-list">
+                    ${
+                      r.deceased
+                        ? `<div class="funeral-info-row is-deceased"><dt>고인</dt><dd>${escapeHtml(r.deceased)}</dd></div>`
+                        : ''
+                    }
+                    ${
+                      r.casketTime
+                        ? `<div class="funeral-info-row"><dt>입관</dt><dd>${escapeHtml(r.casketTime)}</dd></div>`
+                        : ''
+                    }
+                    ${
+                      r.burialTime
+                        ? `<div class="funeral-info-row"><dt>발인</dt><dd>${escapeHtml(r.burialTime)}</dd></div>`
+                        : ''
+                    }
+                    ${
+                      r.burialPlace
+                        ? `<div class="funeral-info-row"><dt>장지</dt><dd>${escapeHtml(r.burialPlace)}</dd></div>`
+                        : ''
+                    }
+                    ${(r.extraFields || [])
+                      .map(
+                        (f) => `<div class="funeral-info-row"><dt>${escapeHtml(f.label)}</dt><dd>${escapeHtml(f.value)}</dd></div>`
+                      )
+                      .join('')}
+                  </dl>
+                </div>
+
+                ${
+                  (r.mourners || []).length > 0
+                    ? `
+                  <div class="funeral-mourner-box">
+                    ${r.mourners
+                      .map(
+                        (m) => `
+                      <div class="funeral-mourner-row">
+                        <span class="funeral-rel">${escapeHtml(m.relation || '상주')}</span>
+                        <span class="funeral-names">${(m.names || []).map((n) => `<span class="funeral-name-chip">${escapeHtml(n)}</span>`).join('')}</span>
+                      </div>
+                    `
+                      )
+                      .join('')}
+                  </div>
+                `
+                    : ''
+                }
+              </div>
+
+              <div class="funeral-room-foot">
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  data-action="create-task-for-room"
+                  data-room="${escapeHtml(r.room)}"
+                  data-deceased="${escapeHtml(r.deceased || '')}"
+                >
+                  ${icon('plus', 'icon-sm')}
+                  <span>이 빈소 업무 등록</span>
+                </button>
+              </div>
+            </article>
+          `
+            )
+            .join('')}
+        </div>
+      `
+      }
     </div>
   `;
 }

@@ -44,6 +44,10 @@ import {
   updateTaskTypeConfig,
 } from '../src/utils/taskLogic.js';
 import {
+  buildFuneralSnapshotSignature,
+  parseYedamDashboardHtml,
+} from '../src/utils/funeralStatus.js';
+import {
   buildPushEventForTaskAction,
   isCapacitorNative,
   requestBrowserNotificationPermissionDetailed,
@@ -792,4 +796,49 @@ test('requestBrowserNotificationPermissionDetailed handles promise, callback, an
       globalThis.window = prevWindow;
     }
   }
+});
+
+test('parseYedamDashboardHtml parses rooms, deceased info, mourners, and detects updates', () => {
+  const sampleHtml = `
+    <div style="display:flex;">
+      <div class="item-wrap" data-id="9117148" data-room="2층2호실" data-state="onair">
+        <div class="item-body"><div class="section-title"><div class="zone-title">2층2호실</div></div>
+          <div class="section-info">
+            <div class="zone-photo"><img src="/data/obituary/20261206_photo.jpg" class="photo"></div>
+            <div class="zone-info">
+              <div><span class="info-title">고인명 :</span><span class="info-content">정월근(77세/남)</span></div>
+              <div><span class="info-title">입관일 :</span><span class="info-content">12월 07일 10시 00분</span></div>
+              <div><span class="info-title">발인일 :</span><span class="info-content">12월 08일 08시 00분</span></div>
+              <div><span class="info-title">장지(화장장) :</span><span class="info-content">진주안락공원&gt;사천 선영</span></div>
+            </div>
+          </div>
+          <div class="section-sangju"><table>
+            <tr><td>아들</td><td class="sangju-name"><span class='sangju-name-division'>정홍섭</span></td></tr>
+            <tr><td>손</td><td class="sangju-name"><span class='sangju-name-division'>정희원</span><span class='sangju-name-division'>정희윤</span></td></tr>
+          </table></div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const rooms = parseYedamDashboardHtml(sampleHtml);
+  assert.equal(rooms.length, 1);
+  assert.equal(rooms[0].id, '9117148');
+  assert.equal(rooms[0].room, '2층2호실');
+  assert.equal(rooms[0].state, 'onair');
+  assert.equal(rooms[0].stateLabel, '빈소 운영중');
+  assert.equal(rooms[0].photoUrl, 'https://yedam15444858.com/data/obituary/20261206_photo.jpg');
+  assert.equal(rooms[0].deceased, '정월근(77세/남)');
+  assert.equal(rooms[0].casketTime, '12월 07일 10시 00분');
+  assert.equal(rooms[0].burialTime, '12월 08일 08시 00분');
+  assert.equal(rooms[0].burialPlace, '진주안락공원>사천 선영');
+  assert.deepEqual(rooms[0].mourners, [
+    { relation: '아들', names: ['정홍섭'] },
+    { relation: '손', names: ['정희원', '정희윤'] },
+  ]);
+
+  const sig1 = buildFuneralSnapshotSignature(rooms);
+  const sig2 = buildFuneralSnapshotSignature([{ ...rooms[0], state: 'standby' }]);
+  assert.notEqual(sig1, sig2);
+  assert.deepEqual(parseYedamDashboardHtml('<div>empty</div>'), []);
 });

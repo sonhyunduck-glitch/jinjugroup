@@ -14,6 +14,7 @@ import {
 import {
   renderApprovalQueueView,
   renderDailyView,
+  renderFuneralStatusView,
   renderMonthlyView,
   renderYearlyView,
 } from './components/views.js';
@@ -43,6 +44,10 @@ import {
 } from './utils/auth.js';
 import { addDaysISO, formatDateISO, parseDateISO } from './utils/date.js';
 import { escapeHtml, icon } from './utils/dom.js';
+import {
+  buildFuneralSnapshotSignature,
+  fetchFuneralStatus,
+} from './utils/funeralStatus.js';
 import {
   buildPushEventForTaskAction,
   createNotificationItem,
@@ -135,6 +140,14 @@ const state = {
   notifRequestNote: '',
   pushSubscribed: false,
   pushEndpoint: '',
+  funeralStatus: {
+    loading: false,
+    error: '',
+    needsEdgeDeploy: false,
+    rooms: [],
+    fetchedAt: '',
+    signature: '',
+  },
   editingRole: null,
   editingStaffId: null,
   editingAccountId: null,
@@ -383,6 +396,54 @@ function dispatchRemotePush(actionKind, task, extra = {}) {
   sendRemoteWebPush(state.storageConfig, payload).catch(() => {});
 }
 
+let funeralFetchInFlight = false;
+async function loadFuneralStatus({ silent = false } = {}) {
+  if (funeralFetchInFlight || !state.session) return;
+  funeralFetchInFlight = true;
+  const prevSig = state.funeralStatus.signature;
+  const prevCount = (state.funeralStatus.rooms || []).length;
+
+  if (!silent) {
+    state.funeralStatus = { ...state.funeralStatus, loading: true, error: '' };
+    if (state.view === 'funeral') render();
+  }
+
+  try {
+    const res = await fetchFuneralStatus(state.storageConfig);
+    if (res.ok) {
+      const nextRooms = res.rooms || [];
+      const nextSig = buildFuneralSnapshotSignature(nextRooms);
+      const changed = Boolean(prevSig && prevSig !== nextSig);
+      state.funeralStatus = {
+        loading: false,
+        error: '',
+        needsEdgeDeploy: false,
+        rooms: nextRooms,
+        fetchedAt: res.fetchedAt || new Date().toISOString(),
+        signature: nextSig,
+      };
+      if (changed) {
+        showToast('상가현황이 새로 업데이트되었습니다.', 'info');
+      }
+      if (state.view === 'funeral' || prevCount !== nextRooms.length || !silent) {
+        render();
+      }
+    } else {
+      state.funeralStatus = {
+        ...state.funeralStatus,
+        loading: false,
+        needsEdgeDeploy: Boolean(res.needsEdgeDeploy),
+        error: res.error || '상가현황을 불러오지 못했습니다.',
+      };
+      if (state.view === 'funeral' || !silent) {
+        render();
+      }
+    }
+  } finally {
+    funeralFetchInFlight = false;
+  }
+}
+
 function render() {
   const app = document.getElementById('app');
   if (!app) return;
@@ -399,6 +460,7 @@ function render() {
 
   const pendingApprovals = countPendingApprovals();
   const unreadNotifs = countUnreadNotifications();
+  const funeralRoomCount = (state.funeralStatus?.rooms || []).length;
   const isAdmin = Boolean(state.session?.isAdmin);
 
   const prevDialog = app.querySelector('.modal-dialog[aria-labelledby]');
@@ -412,6 +474,7 @@ function render() {
   else if (state.view === 'monthly') mainContent = renderMonthlyView(state);
   else if (state.view === 'yearly') mainContent = renderYearlyView(state);
   else if (state.view === 'approval') mainContent = renderApprovalQueueView(state);
+  else if (state.view === 'funeral') mainContent = renderFuneralStatusView(state);
 
   app.innerHTML = `
     <div class="app-shell">
@@ -419,7 +482,7 @@ function render() {
         <header class="top-header">
           <div class="brand-area">
             <div class="brand-mark" aria-hidden="true">
-              <img class="brand-logo-img" src="./assets/jinju-logo.png" alt="진주장례식장 로고" />
+              <img class="brand-logo-img" src="./assets/jinju-logo.png?v=20261207b" alt="진주장례식장 로고" />
             </div>
             <div class="brand-text">
               <h1>진주장례식장 업무공유</h1>
@@ -440,6 +503,10 @@ function render() {
             <button type="button" class="nav-tab ${state.view === 'approval' ? 'active' : ''}" data-action="switch-view" data-view="approval">
               ${icon('checkSquare', 'icon-sm')}<span>지시·결재함</span>
               ${pendingApprovals > 0 ? `<em class="nav-badge">${pendingApprovals}</em>` : ''}
+            </button>
+            <button type="button" class="nav-tab ${state.view === 'funeral' ? 'active' : ''}" data-action="switch-view" data-view="funeral">
+              ${icon('building', 'icon-sm')}<span>상가현황</span>
+              ${funeralRoomCount > 0 ? `<em class="nav-badge nav-badge-info">${funeralRoomCount}</em>` : ''}
             </button>
           </nav>
 
@@ -487,6 +554,11 @@ function render() {
             ${icon('checkSquare', 'icon-sm')}
             <span>결재함</span>
             ${pendingApprovals > 0 ? `<em class="mnav-badge">${pendingApprovals}</em>` : ''}
+          </button>
+          <button type="button" class="mtop-btn ${state.view === 'funeral' ? 'active' : ''}" data-action="switch-view" data-view="funeral">
+            ${icon('building', 'icon-sm')}
+            <span>상가현황</span>
+            ${funeralRoomCount > 0 ? `<em class="mnav-badge mnav-badge-info">${funeralRoomCount}</em>` : ''}
           </button>
           <button type="button" class="mtop-btn mtop-add" data-action="open-create" data-date="${escapeHtml(state.selectedDate)}" aria-label="새 업무 등록">
             ${icon('plus', 'icon-sm')}<span>등록</span>
@@ -685,6 +757,27 @@ function handleClick(e) {
       }
       render();
       window.scrollTo(0, 0);
+      if (state.view === 'funeral') {
+        loadFuneralStatus({ silent: (state.funeralStatus.rooms || []).length > 0 });
+      }
+      break;
+    }
+
+    case 'refresh-funeral-status': {
+      loadFuneralStatus({ silent: false });
+      break;
+    }
+
+    case 'create-task-for-room': {
+      const room = String(target.dataset.room || '').trim();
+      const deceased = String(target.dataset.deceased || '').trim();
+      const shortDeceased = deceased.replace(/\(.*$/, '').trim();
+      const draft = makeEmptyDraft({ date: state.todayISO, type: '업무공유' });
+      draft.category = '빈소·의전';
+      draft.location = room;
+      draft.title = shortDeceased ? `[${room}] 故 ${shortDeceased}님 ` : `[${room}] `;
+      state.formDraft = draft;
+      render();
       break;
     }
 
@@ -2245,13 +2338,28 @@ async function bootstrap() {
     }
   });
 
+  let swRegistration = null;
   if (
     !isCapacitorNative() &&
     typeof navigator !== 'undefined' &&
     'serviceWorker' in navigator &&
     window.location.protocol !== 'file:'
   ) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    const hadSwController = Boolean(navigator.serviceWorker.controller);
+    let swReloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadSwController && !swReloading) {
+        swReloading = true;
+        window.location.reload();
+      }
+    });
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        swRegistration = reg;
+        reg.update().catch(() => {});
+      })
+      .catch(() => {});
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (event.data?.type === 'OPEN_TASK' && event.data?.taskId && state.session) {
         const exists = (state.data.tasks || []).some((t) => t.id === event.data.taskId);
@@ -2340,6 +2448,8 @@ async function bootstrap() {
       state.detailTaskId = paramTaskId;
     } else if (params.get('view') === 'approval') {
       state.view = 'approval';
+    } else if (params.get('view') === 'funeral') {
+      state.view = 'funeral';
     } else if (params.get('action') === 'create') {
       state.formDraft = makeEmptyDraft({ date: state.selectedDate });
     }
@@ -2348,16 +2458,35 @@ async function bootstrap() {
   render();
   if (state.session) {
     syncDevicePushSubscription();
+    loadFuneralStatus({ silent: state.view !== 'funeral' });
   }
 
   setInterval(pollRemoteUpdates, 8000);
+  setInterval(() => {
+    if (state.session && state.view === 'funeral') {
+      loadFuneralStatus({ silent: true });
+    }
+  }, 15000);
+  setInterval(() => {
+    if (state.session && state.view !== 'funeral') {
+      loadFuneralStatus({ silent: true });
+    }
+  }, 60000);
   if (typeof window !== 'undefined') {
-    window.addEventListener('focus', pollRemoteUpdates);
-    window.addEventListener('online', pollRemoteUpdates);
+    window.addEventListener('focus', () => {
+      pollRemoteUpdates();
+      if (state.session && state.view === 'funeral') loadFuneralStatus({ silent: true });
+    });
+    window.addEventListener('online', () => {
+      pollRemoteUpdates();
+      if (state.session && state.view === 'funeral') loadFuneralStatus({ silent: true });
+    });
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       pollRemoteUpdates();
+      if (state.session && state.view === 'funeral') loadFuneralStatus({ silent: true });
+      swRegistration?.update?.().catch(() => {});
     }
   });
 }
