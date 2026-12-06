@@ -18,6 +18,7 @@ import {
   buildYearlyBreakdown,
   canActorActOnApprovalStep,
   canActorConfirmVerifier,
+  canActorDeleteComment,
   canActorDeleteTask,
   canActorEditTask,
   deleteRole,
@@ -841,4 +842,32 @@ test('parseYedamDashboardHtml parses rooms, deceased info, mourners, and detects
   const sig2 = buildFuneralSnapshotSignature([{ ...rooms[0], state: 'standby' }]);
   assert.notEqual(sig1, sig2);
   assert.deepEqual(parseYedamDashboardHtml('<div>empty</div>'), []);
+});
+
+test('only comment author or admin account can delete a comment', () => {
+  const commentWithId = {
+    id: 'cmt_1',
+    accountId: 'acc_kim',
+    role: '과장',
+    name: '김정민',
+    text: '확인했습니다.',
+  };
+  const legacyComment = {
+    id: 'cmt_2',
+    role: '과장',
+    name: '김정민',
+    text: '기존 댓글입니다.',
+  };
+
+  const authorSession = { accountId: 'acc_kim', role: '과장', name: '김정민', isAdmin: false };
+  const otherSession = { accountId: 'acc_son', role: '부장', name: '손현덕', isAdmin: false };
+  const adminSession = { accountId: 'acc_admin', role: '관리자', name: '관리자', isAdmin: true };
+
+  assert.equal(canActorDeleteComment(commentWithId, authorSession), true);
+  assert.equal(canActorDeleteComment(commentWithId, adminSession), true);
+  assert.equal(canActorDeleteComment(commentWithId, otherSession), false);
+
+  assert.equal(canActorDeleteComment(legacyComment, authorSession), true);
+  assert.equal(canActorDeleteComment(legacyComment, adminSession), true);
+  assert.equal(canActorDeleteComment(legacyComment, otherSession), false);
 });
