@@ -44,14 +44,18 @@ import {
 import { addDaysISO, formatDateISO, parseDateISO } from './utils/date.js';
 import { escapeHtml, icon } from './utils/dom.js';
 import {
+  buildPushEventForTaskAction,
   createNotificationItem,
   diffTasksForNotifications,
   getBrowserNotificationPermission,
   getMobileNotificationContext,
   playNotificationSound,
   requestBrowserNotificationPermission,
+  sendRemoteWebPush,
   showSystemNotification,
+  subscribeDeviceToWebPush,
   unlockNotificationAudio,
+  unsubscribeDeviceFromWebPush,
 } from './utils/notifications.js';
 import { createInitialData } from './utils/seed.js';
 import {
@@ -122,6 +126,8 @@ const state = {
   notifications: loadNotifications(),
   notifPrefs: loadNotificationPrefs(),
   notifPermission: getBrowserNotificationPermission(),
+  pushSubscribed: false,
+  pushEndpoint: '',
   editingRole: null,
   editingStaffId: null,
   editingAccountId: null,
@@ -268,6 +274,36 @@ async function pollRemoteUpdates() {
   } finally {
     pollInFlight = false;
   }
+}
+
+async function syncDevicePushSubscription() {
+  if (!state.session || getBrowserNotificationPermission() !== 'granted') {
+    state.pushSubscribed = false;
+    state.pushEndpoint = '';
+    return { ok: false, endpoint: '' };
+  }
+  const result = await subscribeDeviceToWebPush(state.storageConfig, state.session);
+  const nextSub = Boolean(result?.ok && result?.endpoint);
+  const nextEndpoint = result?.endpoint || '';
+  const changed = state.pushSubscribed !== nextSub || state.pushEndpoint !== nextEndpoint;
+  state.pushSubscribed = nextSub;
+  state.pushEndpoint = nextEndpoint;
+  if (changed) render();
+  return result;
+}
+
+function dispatchRemotePush(actionKind, task, extra = {}) {
+  const payload = buildPushEventForTaskAction(
+    actionKind,
+    task,
+    state.session || state.currentProfile,
+    {
+      ...extra,
+      senderEndpoint: state.pushEndpoint,
+    }
+  );
+  if (!payload) return;
+  sendRemoteWebPush(state.storageConfig, payload).catch(() => {});
 }
 
 function render() {
@@ -786,10 +822,11 @@ function handleClick(e) {
 
     case 'request-notif-permission': {
       unlockNotificationAudio();
-      requestBrowserNotificationPermission().then((perm) => {
+      requestBrowserNotificationPermission().then(async (perm) => {
         state.notifPermission = perm;
         render();
         if (perm === 'granted') {
+          await syncDevicePushSubscription();
           showToast('앱 알림 수신이 허용되었습니다.', 'success');
           showSystemNotification({
             title: '진주장례식장 업무공유 알림 활성화',
@@ -823,6 +860,26 @@ function handleClick(e) {
       });
       pushNotifications([item]);
       render();
+      if (state.storageConfig?.mode === 'supabase' && getBrowserNotificationPermission() === 'granted') {
+        syncDevicePushSubscription().then((subRes) => {
+          if (!subRes?.ok || !subRes?.endpoint) {
+            showToast('백그라운드 푸시 구독이 아직 저장되지 않았습니다. Supabase 푸시 테이블/함수를 확인해 주세요.', 'info');
+            return;
+          }
+          return sendRemoteWebPush(state.storageConfig, {
+            title: '[백그라운드 푸시 테스트] 진주장례식장',
+            body: `${state.currentProfile.name || ''}님 기기로 서버 푸시 전송을 확인했습니다.`,
+            tag: 'jinju-push-test',
+            targetEndpoint: subRes.endpoint,
+          }).then((pushRes) => {
+            if (pushRes?.ok) {
+              showToast('백그라운드 웹 푸시 테스트도 정상 전송되었습니다.', 'success');
+            } else if (!pushRes?.skipped) {
+              showToast('인앱 알림은 동작하며, 백그라운드 푸시 함수(send-push) 설정 확인이 필요합니다.', 'info');
+            }
+          });
+        });
+      }
       break;
     }
 
@@ -854,8 +911,11 @@ function handleClick(e) {
     }
 
     case 'logout': {
+      unsubscribeDeviceFromWebPush(state.storageConfig);
       clearSession();
       state.session = null;
+      state.pushSubscribed = false;
+      state.pushEndpoint = '';
       state.loginError = '';
       state.formDraft = null;
       state.stashedDraft = null;
@@ -956,7 +1016,9 @@ function handleClick(e) {
           mine?.confirmed
             ? `담당자 ${mine.role} ${mine.name} 확인 (${aSum.confirmedCount}/${aSum.total})`.trim()
             : '담당자 확인이 취소되었습니다.'
-        );
+        ).then(() => {
+          if (mine?.confirmed) dispatchRemotePush('confirm', nextTask);
+        });
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -984,7 +1046,9 @@ function handleClick(e) {
           mine?.confirmed
             ? `${mine.role} ${mine.name} 확인 완료 (${vSum.confirmedCount}/${vSum.total})`.trim()
             : '확인 완료가 취소되었습니다.'
-        );
+        ).then(() => {
+          if (mine?.confirmed) dispatchRemotePush('confirm', nextTask);
+        });
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -999,9 +1063,12 @@ function handleClick(e) {
       if (!sum.currentStep) return;
       try {
         const actor = state.session || state.currentProfile;
-        state.data.tasks[idx] = applyApprovalAction(task, sum.currentStep.id, '승인', actor, '');
+        const approvedTask = applyApprovalAction(task, sum.currentStep.id, '승인', actor, '');
+        state.data.tasks[idx] = approvedTask;
         render();
-        persistData(`${sum.currentStep.stepLabel} 승인이 완료되었습니다.`);
+        persistData(`${sum.currentStep.stepLabel} 승인이 완료되었습니다.`).then(() => {
+          dispatchRemotePush('approve_step', approvedTask);
+        });
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -1022,15 +1089,20 @@ function handleClick(e) {
       }
       try {
         const actor = state.session || state.currentProfile;
-        state.data.tasks[idx] = applyApprovalAction(
+        const updatedTask = applyApprovalAction(
           state.data.tasks[idx],
           stepId,
           act,
           actor,
           comment
         );
+        state.data.tasks[idx] = updatedTask;
         render();
-        persistData(`결재가 '${act}' 처리되었습니다.`);
+        persistData(`결재가 '${act}' 처리되었습니다.`).then(() => {
+          dispatchRemotePush(act === '승인' ? 'approve_step' : 'hold_step', updatedTask, {
+            reason: comment,
+          });
+        });
       } catch (err) {
         showToast(err.message, 'error');
       }
@@ -1045,9 +1117,12 @@ function handleClick(e) {
         return;
       }
       const actor = state.session || state.currentProfile;
-      state.data.tasks[idx] = resubmitApprovalLine(state.data.tasks[idx], actor);
+      const resubmittedTask = resubmitApprovalLine(state.data.tasks[idx], actor);
+      state.data.tasks[idx] = resubmittedTask;
       render();
-      persistData('결재라인이 초기화되어 재상신되었습니다.');
+      persistData('결재라인이 초기화되어 재상신되었습니다.').then(() => {
+        dispatchRemotePush('resubmit', resubmittedTask);
+      });
       break;
     }
 
@@ -1613,6 +1688,7 @@ async function handleSubmit(e) {
       state.currentProfile = { role: account.role, name: account.name };
       saveCurrentProfile(state.currentProfile);
       render();
+      syncDevicePushSubscription();
       showToast(`${account.role} ${account.name}님 환영합니다.`, 'success');
     } catch (err) {
       state.loginError = err.message;
@@ -1722,6 +1798,7 @@ async function handleSubmit(e) {
     const assigneeSummary = summarizePeopleList(assigneesList);
     const verifierSummary = summarizePeopleList(verifiersList);
 
+    let createdTask = null;
     if (d.id) {
       const idx = state.data.tasks.findIndex((t) => t.id === d.id);
       if (idx !== -1) {
@@ -1806,6 +1883,7 @@ async function handleSubmit(e) {
         updatedBy: editorName,
       };
       state.data.tasks.unshift(newTask);
+      createdTask = newTask;
     }
 
     state.selectedDate = d.date;
@@ -1815,6 +1893,9 @@ async function handleSubmit(e) {
     state.formDraft = null;
     render();
     await persistData(d.id ? '업무가 수정되었습니다.' : '새 업무가 등록되었습니다.');
+    if (createdTask) {
+      dispatchRemotePush('create', createdTask);
+    }
     return;
   }
 
@@ -1836,14 +1917,16 @@ async function handleSubmit(e) {
         createdAt: new Date().toISOString(),
       },
     ];
-    state.data.tasks[idx] = {
+    const commentedTask = {
       ...task,
       comments: nextComments,
       updatedAt: new Date().toISOString(),
       updatedBy: `${state.currentProfile.role} ${state.currentProfile.name}`.trim(),
     };
+    state.data.tasks[idx] = commentedTask;
     render();
     await persistData('전달사항이 등록되었습니다.');
+    dispatchRemotePush('comment', commentedTask, { commentText: text });
     return;
   }
 
@@ -2020,6 +2103,16 @@ async function bootstrap() {
 
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && window.location.protocol !== 'file:') {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data?.type === 'OPEN_TASK' && event.data?.taskId && state.session) {
+        const exists = (state.data.tasks || []).some((t) => t.id === event.data.taskId);
+        if (exists) {
+          state.detailTaskId = event.data.taskId;
+          state.notificationsOpen = false;
+          render();
+        }
+      }
+    });
   }
 
   if (typeof window !== 'undefined') {
@@ -2064,7 +2157,10 @@ async function bootstrap() {
 
   if (state.session && typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('view') === 'approval') {
+    const paramTaskId = params.get('taskId');
+    if (paramTaskId && (state.data.tasks || []).some((t) => t.id === paramTaskId)) {
+      state.detailTaskId = paramTaskId;
+    } else if (params.get('view') === 'approval') {
       state.view = 'approval';
     } else if (params.get('action') === 'create') {
       state.formDraft = makeEmptyDraft({ date: state.selectedDate });
@@ -2072,6 +2168,9 @@ async function bootstrap() {
   }
 
   render();
+  if (state.session) {
+    syncDevicePushSubscription();
+  }
 
   setInterval(pollRemoteUpdates, 8000);
   if (typeof window !== 'undefined') {

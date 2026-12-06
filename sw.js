@@ -1,8 +1,10 @@
 /**
- * 진주장례식장 업무공유 Service Worker (PWA 앱 설치 · 오프라인 앱 셸 캐시 · 알림 지원)
+ * 진주장례식장 업무공유 Service Worker
+ * - PWA 앱 설치 및 오프라인 앱 셸 캐시
+ * - 백그라운드 Web Push 수신 (앱이 완전히 닫혀 있어도 OS 알림·소리·진동 표시)
  */
 
-const CACHE_NAME = 'jinju-pwa-v4';
+const CACHE_NAME = 'jinju-pwa-v5';
 const APP_SHELL_URLS = [
   './',
   './index.html',
@@ -79,13 +81,57 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: '진주장례식장 업무공유',
+    body: '새 알림이 도착했습니다.',
+    taskId: '',
+    tag: `jinju-push-${Date.now()}`,
+  };
+
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = { ...payload, ...parsed };
+      }
+    }
+  } catch {
+    try {
+      if (event.data) {
+        payload.body = event.data.text() || payload.body;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title || '진주장례식장 업무공유', {
+      body: payload.body || '',
+      icon: './assets/icon-192.png',
+      badge: './assets/icon-192.png',
+      tag: payload.tag || `jinju-push-${Date.now()}`,
+      renotify: true,
+      silent: false,
+      vibrate: [200, 100, 200],
+      data: { taskId: payload.taskId || '' },
+    })
+  );
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = './';
+  const taskId = event.notification?.data?.taskId || '';
+  const targetUrl = taskId ? `./?taskId=${encodeURIComponent(taskId)}` : './';
+
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
         if ('focus' in client) {
+          if (taskId && typeof client.postMessage === 'function') {
+            client.postMessage({ type: 'OPEN_TASK', taskId });
+          }
           return client.focus();
         }
       }

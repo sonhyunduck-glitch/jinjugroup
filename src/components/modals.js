@@ -1323,10 +1323,16 @@ function renderNotificationControlsCard(state, { inSettings = false } = {}) {
   const perm = state.notifPermission || 'default';
   const soundOn = state.notifPrefs?.soundEnabled !== false;
   const mobileCtx = getMobileNotificationContext();
+  const pushReady = perm === 'granted' && Boolean(state.pushSubscribed);
+  const isSupabaseMode = state.storageConfig?.mode === 'supabase';
 
   let permLabel = '미설정 (아래 버튼을 눌러 OS/모바일 앱 알림을 허용하세요)';
   if (perm === 'granted') {
-    permLabel = '허용됨 (PC·모바일 푸시 알림 수신 가능)';
+    permLabel = isSupabaseMode
+      ? pushReady
+        ? '허용됨 · 백그라운드 푸시 연결됨 (앱 종료 상태에서도 수신 가능)'
+        : '허용됨 · 백그라운드 푸시 등록 확인 중 (Supabase 푸시 설정 필요)'
+      : '허용됨 (PC·모바일 푸시 알림 수신 가능)';
   } else if (perm === 'denied') {
     permLabel = '차단됨 (브라우저 주소창 왼쪽 설정 아이콘 → 권한에서 알림을 허용해 주세요)';
   } else if (perm === 'unsupported') {
