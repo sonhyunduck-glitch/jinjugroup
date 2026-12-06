@@ -12,7 +12,7 @@ create table if not exists public.jinju_store (
 alter table public.jinju_store enable row level security;
 
 grant usage on schema public to anon, authenticated;
-grant select, insert, update on table public.jinju_store to anon, authenticated;
+grant select, insert, update on table public.jinju_store to anon, authenticated, service_role;
 
 -- 내부 직원 공유용 읽기/쓰기 정책 (외부 공개 시 Supabase Auth 연동 권장)
 drop policy if exists "jinju_store_read" on public.jinju_store;
@@ -45,7 +45,7 @@ create table if not exists public.jinju_push_subscriptions (
 
 alter table public.jinju_push_subscriptions enable row level security;
 
-grant select, insert, update, delete on table public.jinju_push_subscriptions to anon, authenticated;
+grant select, insert, update, delete on table public.jinju_push_subscriptions to anon, authenticated, service_role;
 
 drop policy if exists "jinju_push_all" on public.jinju_push_subscriptions;
 create policy "jinju_push_all"
