@@ -50,7 +50,7 @@ import {
   getBrowserNotificationPermission,
   getMobileNotificationContext,
   playNotificationSound,
-  requestBrowserNotificationPermission,
+  requestBrowserNotificationPermissionDetailed,
   sendRemoteWebPush,
   showSystemNotification,
   subscribeDeviceToWebPush,
@@ -126,6 +126,7 @@ const state = {
   notifications: loadNotifications(),
   notifPrefs: loadNotificationPrefs(),
   notifPermission: getBrowserNotificationPermission(),
+  notifRequestNote: '',
   pushSubscribed: false,
   pushEndpoint: '',
   editingRole: null,
@@ -816,16 +817,21 @@ function handleClick(e) {
       state.settingsOpen = false;
       state.notificationsOpen = true;
       state.notifPermission = getBrowserNotificationPermission();
+      state.notifRequestNote = '';
       render();
       break;
     }
 
     case 'request-notif-permission': {
       unlockNotificationAudio();
-      requestBrowserNotificationPermission().then(async (perm) => {
+      target.textContent = '권한 확인 중...';
+      target.disabled = true;
+
+      const applyPermissionResult = async (perm, { timedOut = false } = {}) => {
         state.notifPermission = perm;
-        render();
         if (perm === 'granted') {
+          state.notifRequestNote = '';
+          render();
           await syncDevicePushSubscription();
           showToast('앱 알림 수신이 허용되었습니다.', 'success');
           showSystemNotification({
@@ -833,21 +839,74 @@ function handleClick(e) {
             body: '새 업무·지시사항·결재 요청 시 알림을 받습니다.',
             tag: 'jinju-perm-ok',
           });
-        } else if (perm === 'denied') {
+          return;
+        }
+
+        const mobileCtx = getMobileNotificationContext();
+        if (perm === 'denied') {
+          state.notifRequestNote =
+            '브라우저에서 알림이 [차단]되어 있어 팝업을 다시 띄울 수 없습니다. 주소창 왼쪽 설정(🔒) 아이콘 → [권한] → [알림: 허용]으로 변경한 뒤 [상태 다시 확인]을 눌러 주세요.';
+          render();
           showToast('브라우저에서 알림이 차단되어 있습니다. 주소창 설정에서 허용해 주세요.', 'error');
         } else if (perm === 'unsupported') {
-          const mobileCtx = getMobileNotificationContext();
           if (mobileCtx.isInAppBrowser) {
+            state.notifRequestNote =
+              '카카오톡·네이버 등 인앱 브라우저에서는 알림 허용 창이 열리지 않습니다. 우측 메뉴에서 [다른 브라우저로 열기 (Chrome / Safari)]로 실행해 주세요.';
             showToast('인앱 브라우저에서는 알림을 지원하지 않습니다. Chrome/Safari로 열어 주세요.', 'error');
           } else if (mobileCtx.isIos && !mobileCtx.isStandalone) {
+            state.notifRequestNote =
+              'iPhone/iPad에서는 Safari 하단 [공유(↑) → 홈 화면에 추가]로 앱을 설치한 뒤, 홈 화면 아이콘으로 실행해야 알림 허용 창이 뜹니다.';
             showToast('iPhone에서는 [공유 → 홈 화면에 추가]로 앱 설치 후 알림을 허용할 수 있습니다.', 'info');
           } else {
+            state.notifRequestNote =
+              '현재 브라우저는 OS 푸시 알림을 지원하지 않습니다. Chrome, Edge 또는 모바일 기본 브라우저를 이용해 주세요.';
             showToast('이 브라우저는 OS 푸시 알림을 지원하지 않습니다.', 'info');
           }
+          render();
+        } else if (timedOut) {
+          state.notifRequestNote =
+            '현재 브라우저(내장 브라우저/웹뷰 또는 조용한 알림 설정)에서 권한 팝업 응답이 없습니다. 상단 권한 창이 떴다면 [허용]을 누르시거나, 휴대폰의 Chrome / Safari(홈 화면 앱)에서 열어 주소창 🔒 → 알림 허용을 켜 주세요.';
+          render();
+          showToast('브라우저 알림 창이 뜨지 않으면 Chrome/Safari 주소창 설정에서 허용해 주세요.', 'info');
         } else {
+          state.notifRequestNote =
+            '알림 허용 창이 닫혔거나 보류되었습니다. 주소창 왼쪽 설정(🔒) 아이콘 → [알림: 허용] 후 [상태 다시 확인]을 눌러 주세요.';
+          render();
           showToast('알림 권한 창이 뜨지 않으면 주소창 왼쪽 설정 아이콘 → 알림을 허용해 주세요.', 'info');
         }
+      };
+
+      requestBrowserNotificationPermissionDetailed({
+        timeoutMs: 2500,
+        onSettled: (latePerm) => {
+          if (latePerm === 'granted' && state.notifPermission !== 'granted') {
+            applyPermissionResult('granted');
+          }
+        },
+      }).then(({ permission, timedOut }) => {
+        applyPermissionResult(permission, { timedOut });
       });
+      break;
+    }
+
+    case 'refresh-notif-status': {
+      unlockNotificationAudio();
+      const perm = getBrowserNotificationPermission();
+      state.notifPermission = perm;
+      if (perm === 'granted') {
+        state.notifRequestNote = '';
+        render();
+        syncDevicePushSubscription().then(() => {
+          showToast('알림 허용 상태가 확인되었습니다.', 'success');
+        });
+      } else {
+        state.notifRequestNote =
+          perm === 'denied'
+            ? '아직 브라우저에서 알림이 [차단] 상태입니다. 주소창 왼쪽 🔒 설정에서 알림을 허용해 주세요.'
+            : '아직 알림 권한이 허용되지 않았습니다.';
+        render();
+        showToast('아직 알림 권한이 허용되지 않았습니다.', 'info');
+      }
       break;
     }
 
@@ -1249,6 +1308,8 @@ function handleClick(e) {
       state.detailTaskId = null;
       state.settingsOpen = true;
       state.settingsTab = target.dataset.tab || (state.session?.isAdmin ? 'accounts' : 'profile');
+      state.notifPermission = getBrowserNotificationPermission();
+      state.notifRequestNote = '';
       state.editingRole = null;
       state.editingStaffId = null;
       state.editingAccountId = null;

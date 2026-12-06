@@ -2682,3 +2682,15 @@ button {
 .pwa-install-btn {
   white-space: nowrap;
 }
+
+.notif-guide-box {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 0.82rem;
+  line-height: 1.48;
+  word-break: keep-all;
+}

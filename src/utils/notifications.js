@@ -212,21 +212,90 @@ export function getMobileNotificationContext() {
   return { isIos, isInAppBrowser, isStandalone };
 }
 
-export async function requestBrowserNotificationPermission() {
+export async function requestBrowserNotificationPermissionDetailed({ timeoutMs = 2500, onSettled } = {}) {
   if (typeof window === 'undefined' || !('Notification' in window)) {
-    return 'unsupported';
+    const res = { permission: 'unsupported', timedOut: false };
+    if (typeof onSettled === 'function') onSettled(res.permission);
+    return res;
   }
-  try {
-    if (window.Notification.requestPermission.length > 0) {
-      return await new Promise((resolve) => {
-        window.Notification.requestPermission((perm) => resolve(perm || getBrowserNotificationPermission()));
+
+  const current = getBrowserNotificationPermission();
+  if (current === 'granted') {
+    const res = { permission: 'granted', timedOut: false };
+    if (typeof onSettled === 'function') onSettled(res.permission);
+    return res;
+  }
+
+  return await new Promise((resolve) => {
+    let resolved = false;
+    let settled = false;
+    let timer = null;
+
+    const resolveOnce = (permission, timedOut) => {
+      if (resolved) return;
+      resolved = true;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      resolve({
+        permission: permission || getBrowserNotificationPermission(),
+        timedOut,
       });
+    };
+
+    const handleNativeResult = (perm) => {
+      const finalPerm = perm || getBrowserNotificationPermission();
+      if (!settled) {
+        settled = true;
+        if (typeof onSettled === 'function') {
+          try {
+            onSettled(finalPerm);
+          } catch {
+            // Ignore UI callback error
+          }
+        }
+      }
+      resolveOnce(finalPerm, false);
+    };
+
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => {
+        resolveOnce(getBrowserNotificationPermission(), true);
+      }, timeoutMs);
     }
-    const res = await window.Notification.requestPermission();
-    return res || getBrowserNotificationPermission();
-  } catch {
-    return getBrowserNotificationPermission();
-  }
+
+    try {
+      const maybePromise = window.Notification.requestPermission((cbPerm) => {
+        handleNativeResult(cbPerm);
+      });
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(
+          (resPerm) => handleNativeResult(resPerm),
+          () => handleNativeResult(getBrowserNotificationPermission())
+        );
+      }
+    } catch {
+      try {
+        const res = window.Notification.requestPermission();
+        if (res && typeof res.then === 'function') {
+          res.then(
+            (resPerm) => handleNativeResult(resPerm),
+            () => handleNativeResult(getBrowserNotificationPermission())
+          );
+        } else {
+          handleNativeResult(res);
+        }
+      } catch {
+        handleNativeResult(getBrowserNotificationPermission());
+      }
+    }
+  });
+}
+
+export async function requestBrowserNotificationPermission(options) {
+  const { permission } = await requestBrowserNotificationPermissionDetailed(options);
+  return permission;
 }
 
 export async function showSystemNotification({ title, body, tag = 'jinju-workshare', taskId = '' }) {

@@ -43,7 +43,10 @@ import {
   updateStaffMember,
   updateTaskTypeConfig,
 } from '../src/utils/taskLogic.js';
-import { buildPushEventForTaskAction } from '../src/utils/notifications.js';
+import {
+  buildPushEventForTaskAction,
+  requestBrowserNotificationPermissionDetailed,
+} from '../src/utils/notifications.js';
 import { createInitialData } from '../src/utils/seed.js';
 import {
   authenticateAccount,
@@ -718,4 +721,58 @@ test('buildPushEventForTaskAction targets exact recipients and broadcasts urgent
     name: '김정민',
   });
   assert.deepEqual(confirmPush.targetPeople, [{ role: '관리이사', name: '박성율' }]);
+});
+
+test('requestBrowserNotificationPermissionDetailed handles promise, callback, and hanging webview timeouts', async () => {
+  const prevWindow = globalThis.window;
+  try {
+    // 1. Promise-based browser
+    globalThis.window = {
+      Notification: {
+        permission: 'default',
+        requestPermission: () => Promise.resolve('granted'),
+      },
+    };
+    const promiseRes = await requestBrowserNotificationPermissionDetailed({ timeoutMs: 200 });
+    assert.deepEqual(promiseRes, { permission: 'granted', timedOut: false });
+
+    // 2. Callback-only browser
+    globalThis.window = {
+      Notification: {
+        permission: 'default',
+        requestPermission: (cb) => {
+          setTimeout(() => cb('denied'), 10);
+        },
+      },
+    };
+    const cbRes = await requestBrowserNotificationPermissionDetailed({ timeoutMs: 200 });
+    assert.deepEqual(cbRes, { permission: 'denied', timedOut: false });
+
+    // 3. Hanging webview times out safely and still triggers onSettled if later granted
+    let lateSeen = '';
+    globalThis.window = {
+      Notification: {
+        permission: 'default',
+        requestPermission: () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve('granted'), 60);
+          }),
+      },
+    };
+    const timedOutRes = await requestBrowserNotificationPermissionDetailed({
+      timeoutMs: 20,
+      onSettled: (p) => {
+        lateSeen = p;
+      },
+    });
+    assert.deepEqual(timedOutRes, { permission: 'default', timedOut: true });
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(lateSeen, 'granted');
+  } finally {
+    if (prevWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = prevWindow;
+    }
+  }
 });
