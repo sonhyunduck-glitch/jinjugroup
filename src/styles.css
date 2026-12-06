@@ -1295,9 +1295,9 @@ button {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  padding: 4px 6px;
-  gap: 4px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: 4px 4px;
+  gap: 3px;
 }
 
 .mtop-btn {
@@ -1306,14 +1306,15 @@ button {
   background: transparent;
   color: var(--text-sub);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 7px 2px;
+  gap: 2px;
+  padding: 5px 1px;
   border-radius: 9px;
-  font-size: 0.78rem;
+  font-size: 0.7rem;
   font-weight: 600;
-  min-height: 38px;
+  min-height: 44px;
   white-space: nowrap;
 }
 
@@ -2706,4 +2707,213 @@ button {
   font-size: 0.82rem;
   line-height: 1.48;
   word-break: keep-all;
+}
+
+/* 상가현황 (실시간 빈소) */
+.nav-badge-info {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.mnav-badge-info {
+  background: #2563eb;
+}
+
+.funeral-sync-time {
+  font-size: 0.78rem;
+}
+
+.funeral-ext-link {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.funeral-room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+}
+
+.funeral-room-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--shadow-sm);
+}
+
+.funeral-room-card.tone-onair {
+  border-color: #93c5fd;
+}
+
+.funeral-room-card.tone-reserve {
+  border-color: #86efac;
+}
+
+.funeral-room-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 15px;
+  color: #ffffff;
+  background: #4069c8;
+}
+
+.funeral-room-head.tone-onair {
+  background: #29478e;
+}
+
+.funeral-room-head.tone-standby {
+  background: #587ccf;
+}
+
+.funeral-room-head.tone-reserve {
+  background: #1d932b;
+}
+
+.funeral-room-head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+}
+
+.funeral-state-pill {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.funeral-room-body {
+  padding: 14px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+}
+
+.funeral-top-split {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.funeral-photo {
+  width: 78px;
+  height: 98px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+  background: #f1f5f9;
+}
+
+.funeral-info-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+
+.funeral-info-row {
+  display: flex;
+  gap: 8px;
+  font-size: 0.86rem;
+  line-height: 1.4;
+  align-items: baseline;
+}
+
+.funeral-info-row dt {
+  width: 42px;
+  flex-shrink: 0;
+  color: var(--text-sub);
+  font-weight: 600;
+}
+
+.funeral-info-row dd {
+  margin: 0;
+  color: var(--text);
+  word-break: keep-all;
+}
+
+.funeral-info-row.is-deceased dd {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: var(--primary);
+}
+
+.funeral-mourner-box {
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.funeral-mourner-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+
+.funeral-rel {
+  min-width: 46px;
+  flex-shrink: 0;
+  font-weight: 700;
+  color: var(--text-sub);
+  padding-top: 2px;
+}
+
+.funeral-names {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.funeral-name-chip {
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.funeral-room-foot {
+  padding: 10px 15px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-alt);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.funeral-fallback-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.funeral-iframe-wrap {
+  width: 100%;
+  height: 70vh;
+  min-height: 460px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: #ffffff;
+}
+
+.funeral-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
 }

@@ -748,7 +748,7 @@ export function renderLoginScreen(state) {
       <div class="login-card">
         <div class="login-brand">
           <div class="brand-mark lg" aria-hidden="true">
-            <img class="brand-logo-img" src="./assets/jinju-logo.png" alt="진주장례식장 로고" />
+            <img class="brand-logo-img" src="./assets/jinju-logo.png?v=20261207b" alt="진주장례식장 로고" />
           </div>
           <div>
             <h1>진주장례식장 업무공유</h1>
