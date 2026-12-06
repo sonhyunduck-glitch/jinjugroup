@@ -1,0 +1,13 @@
+{
+  "appId": "com.jinjufuneral.workshare",
+  "appName": "진주업무공유",
+  "webDir": "dist",
+  "plugins": {
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

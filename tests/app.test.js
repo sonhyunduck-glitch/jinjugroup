@@ -45,6 +45,7 @@ import {
 } from '../src/utils/taskLogic.js';
 import {
   buildPushEventForTaskAction,
+  isCapacitorNative,
   requestBrowserNotificationPermissionDetailed,
 } from '../src/utils/notifications.js';
 import { createInitialData } from '../src/utils/seed.js';
@@ -768,6 +769,22 @@ test('requestBrowserNotificationPermissionDetailed handles promise, callback, an
     assert.deepEqual(timedOutRes, { permission: 'default', timedOut: true });
     await new Promise((r) => setTimeout(r, 70));
     assert.equal(lateSeen, 'granted');
+
+    // 4. Native Capacitor PushNotifications plugin path
+    globalThis.window = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        Plugins: {
+          PushNotifications: {
+            checkPermissions: async () => ({ receive: 'prompt' }),
+            requestPermissions: async () => ({ receive: 'granted' }),
+          },
+        },
+      },
+    };
+    assert.equal(isCapacitorNative(), true);
+    const nativeRes = await requestBrowserNotificationPermissionDetailed();
+    assert.deepEqual(nativeRes, { permission: 'granted', timedOut: false });
   } finally {
     if (prevWindow === undefined) {
       delete globalThis.window;

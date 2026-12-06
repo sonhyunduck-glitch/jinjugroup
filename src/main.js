@@ -48,9 +48,15 @@ import {
   createNotificationItem,
   diffTasksForNotifications,
   getBrowserNotificationPermission,
+  getCapacitorAppPlugin,
   getMobileNotificationContext,
+  getNativeNotificationPermission,
+  initCapacitorPush,
+  isCapacitorNative,
   playNotificationSound,
+  registerNativePushToken,
   requestBrowserNotificationPermissionDetailed,
+  saveFcmTokenToSupabase,
   sendRemoteWebPush,
   showSystemNotification,
   subscribeDeviceToWebPush,
@@ -277,12 +283,82 @@ async function pollRemoteUpdates() {
   }
 }
 
+let latestNativeFcmToken = '';
+let nativePushInitialized = false;
+
+async function ensureNativePushInitialized() {
+  if (!isCapacitorNative() || nativePushInitialized) return;
+  nativePushInitialized = true;
+  await initCapacitorPush({
+    onToken: async (token) => {
+      latestNativeFcmToken = token;
+      if (!state.session) return;
+      const res = await saveFcmTokenToSupabase(state.storageConfig, state.session, token);
+      state.pushSubscribed = Boolean(res?.ok);
+      state.pushEndpoint = res?.endpoint || `fcm:${token}`;
+      if (res?.ok) {
+        state.notifRequestNote = '';
+      }
+      render();
+    },
+    onError: (msg) => {
+      state.pushSubscribed = false;
+      state.notifRequestNote = `FCM 푸시 등록 대기 중: Firebase google-services.json 설정이 필요합니다 (${msg})`;
+      render();
+    },
+    onForegroundNotification: (notif) => {
+      const taskId = String(notif?.data?.taskId || '');
+      const item = createNotificationItem({
+        kind: notif?.title?.includes('긴급') ? 'urgent' : notif?.title?.includes('결재') ? 'approval' : 'info',
+        title: notif?.title || '진주장례식장 업무공유',
+        body: notif?.body || '새 알림이 도착했습니다.',
+        taskId,
+      });
+      pushNotifications([item]);
+      pollRemoteUpdates();
+      render();
+    },
+    onNotificationTap: async (action) => {
+      const taskId = String(action?.notification?.data?.taskId || '');
+      await pollRemoteUpdates();
+      if (taskId && state.session && (state.data.tasks || []).some((t) => t.id === taskId)) {
+        state.detailTaskId = taskId;
+        state.notificationsOpen = false;
+        render();
+      }
+    },
+  });
+}
+
+async function refreshEffectiveNotifPermission() {
+  const perm = isCapacitorNative()
+    ? await getNativeNotificationPermission()
+    : getBrowserNotificationPermission();
+  state.notifPermission = perm;
+  return perm;
+}
+
 async function syncDevicePushSubscription() {
-  if (!state.session || getBrowserNotificationPermission() !== 'granted') {
+  const perm = await refreshEffectiveNotifPermission();
+  if (!state.session || perm !== 'granted') {
     state.pushSubscribed = false;
     state.pushEndpoint = '';
     return { ok: false, endpoint: '' };
   }
+
+  if (isCapacitorNative()) {
+    await ensureNativePushInitialized();
+    if (latestNativeFcmToken) {
+      const saved = await saveFcmTokenToSupabase(state.storageConfig, state.session, latestNativeFcmToken);
+      state.pushSubscribed = Boolean(saved?.ok);
+      state.pushEndpoint = saved?.endpoint || `fcm:${latestNativeFcmToken}`;
+      render();
+      return saved;
+    }
+    await registerNativePushToken();
+    return { ok: Boolean(state.pushSubscribed), endpoint: state.pushEndpoint };
+  }
+
   const result = await subscribeDeviceToWebPush(state.storageConfig, state.session);
   const nextSub = Boolean(result?.ok && result?.endpoint);
   const nextEndpoint = result?.endpoint || '';
@@ -816,8 +892,8 @@ function handleClick(e) {
       state.detailTaskId = null;
       state.settingsOpen = false;
       state.notificationsOpen = true;
-      state.notifPermission = getBrowserNotificationPermission();
       state.notifRequestNote = '';
+      refreshEffectiveNotifPermission().then(() => render());
       render();
       break;
     }
@@ -891,22 +967,23 @@ function handleClick(e) {
 
     case 'refresh-notif-status': {
       unlockNotificationAudio();
-      const perm = getBrowserNotificationPermission();
-      state.notifPermission = perm;
-      if (perm === 'granted') {
-        state.notifRequestNote = '';
-        render();
-        syncDevicePushSubscription().then(() => {
-          showToast('알림 허용 상태가 확인되었습니다.', 'success');
-        });
-      } else {
-        state.notifRequestNote =
-          perm === 'denied'
-            ? '아직 브라우저에서 알림이 [차단] 상태입니다. 주소창 왼쪽 🔒 설정에서 알림을 허용해 주세요.'
-            : '아직 알림 권한이 허용되지 않았습니다.';
-        render();
-        showToast('아직 알림 권한이 허용되지 않았습니다.', 'info');
-      }
+      refreshEffectiveNotifPermission().then((perm) => {
+        if (perm === 'granted') {
+          state.notifRequestNote = '';
+          render();
+          syncDevicePushSubscription().then(() => {
+            showToast('알림 허용 상태가 확인되었습니다.', 'success');
+          });
+        } else {
+          state.notifRequestNote = isCapacitorNative()
+            ? '앱 알림 권한이 꺼져 있습니다. 휴대폰 [설정 → 앱 → 진주업무공유 → 알림]을 켜신 뒤 다시 확인해 주세요.'
+            : perm === 'denied'
+              ? '아직 브라우저에서 알림이 [차단] 상태입니다. 주소창 왼쪽 🔒 설정에서 알림을 허용해 주세요.'
+              : '아직 알림 권한이 허용되지 않았습니다.';
+          render();
+          showToast('아직 알림 권한이 허용되지 않았습니다.', 'info');
+        }
+      });
       break;
     }
 
@@ -919,23 +996,26 @@ function handleClick(e) {
       });
       pushNotifications([item]);
       render();
-      if (state.storageConfig?.mode === 'supabase' && getBrowserNotificationPermission() === 'granted') {
-        syncDevicePushSubscription().then((subRes) => {
-          if (!subRes?.ok || !subRes?.endpoint) {
-            showToast('백그라운드 푸시 구독이 아직 저장되지 않았습니다. Supabase 푸시 테이블/함수를 확인해 주세요.', 'info');
-            return;
-          }
-          return sendRemoteWebPush(state.storageConfig, {
-            title: '[백그라운드 푸시 테스트] 진주장례식장',
-            body: `${state.currentProfile.name || ''}님 기기로 서버 푸시 전송을 확인했습니다.`,
-            tag: 'jinju-push-test',
-            targetEndpoint: subRes.endpoint,
-          }).then((pushRes) => {
-            if (pushRes?.ok) {
-              showToast('백그라운드 웹 푸시 테스트도 정상 전송되었습니다.', 'success');
-            } else if (!pushRes?.skipped) {
-              showToast('인앱 알림은 동작하며, 백그라운드 푸시 함수(send-push) 설정 확인이 필요합니다.', 'info');
+      if (state.storageConfig?.mode === 'supabase') {
+        refreshEffectiveNotifPermission().then((perm) => {
+          if (perm !== 'granted') return;
+          return syncDevicePushSubscription().then((subRes) => {
+            if (!subRes?.ok || !subRes?.endpoint) {
+              showToast('백그라운드 푸시 구독이 아직 저장되지 않았습니다. Supabase/Firebase 설정을 확인해 주세요.', 'info');
+              return;
             }
+            return sendRemoteWebPush(state.storageConfig, {
+              title: '[백그라운드 푸시 테스트] 진주장례식장',
+              body: `${state.currentProfile.name || ''}님 기기로 서버 푸시 전송을 확인했습니다.`,
+              tag: 'jinju-push-test',
+              targetEndpoint: subRes.endpoint,
+            }).then((pushRes) => {
+              if (pushRes?.ok) {
+                showToast('백그라운드 푸시 테스트도 정상 전송되었습니다.', 'success');
+              } else if (!pushRes?.skipped) {
+                showToast('인앱 알림은 동작하며, 백그라운드 푸시 함수(send-push) 설정 확인이 필요합니다.', 'info');
+              }
+            });
           });
         });
       }
@@ -970,7 +1050,8 @@ function handleClick(e) {
     }
 
     case 'logout': {
-      unsubscribeDeviceFromWebPush(state.storageConfig);
+      unsubscribeDeviceFromWebPush(state.storageConfig, state.pushEndpoint);
+      latestNativeFcmToken = '';
       clearSession();
       state.session = null;
       state.pushSubscribed = false;
@@ -1308,11 +1389,11 @@ function handleClick(e) {
       state.detailTaskId = null;
       state.settingsOpen = true;
       state.settingsTab = target.dataset.tab || (state.session?.isAdmin ? 'accounts' : 'profile');
-      state.notifPermission = getBrowserNotificationPermission();
       state.notifRequestNote = '';
       state.editingRole = null;
       state.editingStaffId = null;
       state.editingAccountId = null;
+      refreshEffectiveNotifPermission().then(() => render());
       render();
       break;
     }
@@ -2162,7 +2243,12 @@ async function bootstrap() {
     }
   });
 
-  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && window.location.protocol !== 'file:') {
+  if (
+    !isCapacitorNative() &&
+    typeof navigator !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    window.location.protocol !== 'file:'
+  ) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (event.data?.type === 'OPEN_TASK' && event.data?.taskId && state.session) {
@@ -2174,6 +2260,35 @@ async function bootstrap() {
         }
       }
     });
+  }
+
+  if (isCapacitorNative()) {
+    await ensureNativePushInitialized();
+    await refreshEffectiveNotifPermission();
+    const appPlugin = getCapacitorAppPlugin();
+    if (appPlugin?.addListener) {
+      appPlugin.addListener('backButton', ({ canGoBack }) => {
+        if (state.formDraft || state.detailTaskId || state.settingsOpen || state.notificationsOpen) {
+          state.formDraft = null;
+          state.stashedDraft = null;
+          state.detailTaskId = null;
+          state.settingsOpen = false;
+          state.notificationsOpen = false;
+          render();
+          return;
+        }
+        if (state.view !== 'daily') {
+          state.view = 'daily';
+          render();
+          return;
+        }
+        if (canGoBack) {
+          window.history.back();
+        } else {
+          appPlugin.exitApp?.();
+        }
+      });
+    }
   }
 
   if (typeof window !== 'undefined') {

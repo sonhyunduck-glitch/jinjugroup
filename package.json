@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "build:pages": "node scripts/build-pages.mjs",
+    "cap:sync": "node scripts/build-pages.mjs && npx cap sync android",
     "test": "node --test tests/*.test.js"
   },
   "keywords": [
@@ -15,5 +16,12 @@
     "결재라인",
     "일정관리"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "@capacitor/android": "^9.1.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/cli": "^9.1.0",
+    "@capacitor/core": "^9.1.0",
+    "@capacitor/push-notifications": "^9.0.2"
+  }
 }

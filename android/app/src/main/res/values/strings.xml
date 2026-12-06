@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">진주업무공유</string>
+    <string name="title_activity_main">진주업무공유</string>
+    <string name="package_name">com.jinjufuneral.workshare</string>
+    <string name="custom_url_scheme">com.jinjufuneral.workshare</string>
+</resources>

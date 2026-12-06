@@ -193,11 +193,45 @@ export function diffTasksForNotifications(prevTasks = [], nextTasks = [], sessio
   return items;
 }
 
+export function isCapacitorNative() {
+  return Boolean(typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.());
+}
+
+export function getCapacitorPushPlugin() {
+  if (!isCapacitorNative()) return null;
+  return window.Capacitor?.Plugins?.PushNotifications || null;
+}
+
+export function getCapacitorAppPlugin() {
+  if (!isCapacitorNative()) return null;
+  return window.Capacitor?.Plugins?.App || null;
+}
+
 export function getBrowserNotificationPermission() {
+  if (isCapacitorNative()) {
+    return 'default';
+  }
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
   return window.Notification.permission; // 'default' | 'granted' | 'denied'
+}
+
+function mapNativePermState(receive) {
+  if (receive === 'granted') return 'granted';
+  if (receive === 'denied') return 'denied';
+  return 'default';
+}
+
+export async function getNativeNotificationPermission() {
+  const plugin = getCapacitorPushPlugin();
+  if (!plugin) return getBrowserNotificationPermission();
+  try {
+    const res = await plugin.checkPermissions();
+    return mapNativePermState(res?.receive);
+  } catch {
+    return 'default';
+  }
 }
 
 export function getMobileNotificationContext() {
@@ -213,6 +247,24 @@ export function getMobileNotificationContext() {
 }
 
 export async function requestBrowserNotificationPermissionDetailed({ timeoutMs = 2500, onSettled } = {}) {
+  const pushPlugin = getCapacitorPushPlugin();
+  if (pushPlugin) {
+    try {
+      const current = await pushPlugin.checkPermissions();
+      let finalPerm = mapNativePermState(current?.receive);
+      if (finalPerm !== 'granted') {
+        const req = await pushPlugin.requestPermissions();
+        finalPerm = mapNativePermState(req?.receive);
+      }
+      if (typeof onSettled === 'function') onSettled(finalPerm);
+      return { permission: finalPerm, timedOut: false };
+    } catch {
+      const fallback = await getNativeNotificationPermission();
+      if (typeof onSettled === 'function') onSettled(fallback);
+      return { permission: fallback, timedOut: false };
+    }
+  }
+
   if (typeof window === 'undefined' || !('Notification' in window)) {
     const res = { permission: 'unsupported', timedOut: false };
     if (typeof onSettled === 'function') onSettled(res.permission);
@@ -489,10 +541,129 @@ export async function subscribeDeviceToWebPush(storageConfig, session) {
   }
 }
 
-export async function unsubscribeDeviceFromWebPush(storageConfig) {
+export async function saveFcmTokenToSupabase(storageConfig, session, token) {
+  const cleanToken = String(token || '').trim();
+  if (!cleanToken || !session?.name || !canUseSupabasePush(storageConfig)) {
+    return { ok: false, reason: 'unavailable', endpoint: '' };
+  }
+  const endpoint = `fcm:${cleanToken}`;
   try {
+    const baseUrl = String(storageConfig.supabaseUrl).replace(/\/+$/, '');
+    const res = await fetch(
+      `${baseUrl}/rest/v1/jinju_push_subscriptions?on_conflict=endpoint`,
+      {
+        method: 'POST',
+        headers: {
+          ...getPushHeaders(storageConfig),
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify({
+          endpoint,
+          account_id: String(session.accountId || session.id || ''),
+          username: String(session.username || ''),
+          role: String(session.role || ''),
+          name: String(session.name || ''),
+          subscription: {
+            platform: 'android-fcm',
+            token: cleanToken,
+          },
+          user_agent: `Capacitor-Android ${String(navigator.userAgent || '').slice(0, 240)}`,
+          updated_at: new Date().toISOString(),
+        }),
+      }
+    );
+    if (!res.ok) {
+      return { ok: false, reason: `http_${res.status}`, endpoint };
+    }
+    return { ok: true, endpoint };
+  } catch (error) {
+    return { ok: false, reason: error?.message || 'save_fcm_failed', endpoint: '' };
+  }
+}
+
+let nativeListenersRegistered = false;
+
+export async function initCapacitorPush({
+  onToken,
+  onError,
+  onForegroundNotification,
+  onNotificationTap,
+} = {}) {
+  const plugin = getCapacitorPushPlugin();
+  if (!plugin) return false;
+
+  try {
+    await plugin.createChannel?.({
+      id: 'jinju_urgent_alerts',
+      name: '진주업무공유 실시간 알림',
+      description: '긴급 업무, 결재 차례, 전달사항 알림 (소리·진동)',
+      importance: 5,
+      visibility: 1,
+      vibration: true,
+    });
+  } catch {
+    // Channel may already exist or be created natively in MainActivity
+  }
+
+  if (!nativeListenersRegistered) {
+    nativeListenersRegistered = true;
+    await plugin.addListener('registration', (tokenObj) => {
+      if (typeof onToken === 'function' && tokenObj?.value) {
+        onToken(String(tokenObj.value));
+      }
+    });
+    await plugin.addListener('registrationError', (err) => {
+      if (typeof onError === 'function') {
+        onError(err?.error || 'FCM 등록 실패 (google-services.json 확인 필요)');
+      }
+    });
+    await plugin.addListener('pushNotificationReceived', (notification) => {
+      if (typeof onForegroundNotification === 'function') {
+        onForegroundNotification(notification);
+      }
+    });
+    await plugin.addListener('pushNotificationActionPerformed', (action) => {
+      if (typeof onNotificationTap === 'function') {
+        onNotificationTap(action);
+      }
+    });
+  }
+
+  return true;
+}
+
+export async function registerNativePushToken() {
+  const plugin = getCapacitorPushPlugin();
+  if (!plugin) return false;
+  try {
+    await plugin.register();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function unsubscribeDeviceFromWebPush(storageConfig, currentEndpoint = '') {
+  try {
+    const pushPlugin = getCapacitorPushPlugin();
+    if (pushPlugin) {
+      await pushPlugin.unregister?.().catch(() => {});
+      const fcmEndpoint = String(currentEndpoint || '').trim();
+      if (fcmEndpoint && canUseSupabasePush(storageConfig)) {
+        const baseUrl = String(storageConfig.supabaseUrl).replace(/\/+$/, '');
+        await fetch(
+          `${baseUrl}/rest/v1/jinju_push_subscriptions?endpoint=eq.${encodeURIComponent(fcmEndpoint)}`,
+          {
+            method: 'DELETE',
+            headers: getPushHeaders(storageConfig),
+          }
+        ).catch(() => {});
+      }
+      return true;
+    }
+
     const subscription = await getCurrentPushSubscription();
-    const endpoint = String(subscription?.endpoint || '').trim();
+    const endpoint = String(subscription?.endpoint || currentEndpoint || '').trim();
     if (subscription) {
       await subscription.unsubscribe().catch(() => {});
     }
