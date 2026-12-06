@@ -1345,6 +1345,18 @@ function renderNotificationControlsCard(state, { inSettings = false } = {}) {
     }
   }
 
+  const fallbackGuide =
+    state.notifRequestNote ||
+    (perm === 'denied'
+      ? '브라우저 알림이 차단되어 있어 버튼을 눌러도 팝업이 열리지 않습니다. 주소창 왼쪽 🔒 아이콘 → [권한] → [알림: 허용]으로 바꾼 뒤 [상태 다시 확인]을 눌러 주세요.'
+      : perm === 'unsupported'
+        ? mobileCtx.isInAppBrowser
+          ? '카카오톡·네이버 인앱 브라우저에서는 알림 창이 뜨지 않습니다. 메뉴에서 [Chrome / Safari로 열기]를 이용해 주세요.'
+          : mobileCtx.isIos && !mobileCtx.isStandalone
+            ? 'iPhone Safari에서는 먼저 하단 [공유(↑) → 홈 화면에 추가]로 앱을 설치한 뒤 홈 화면 아이콘으로 열어야 알림 창이 뜹니다.'
+            : '현재 브라우저는 시스템 푸시 알림을 지원하지 않습니다.'
+        : '');
+
   return `
     <section class="settings-card notif-controls-card">
       <div class="section-head-between">
@@ -1362,7 +1374,8 @@ function renderNotificationControlsCard(state, { inSettings = false } = {}) {
       <div class="notif-control-row">
         ${
           perm !== 'granted'
-            ? `<button type="button" class="btn-primary btn-sm" data-action="request-notif-permission">앱 알림 허용하기</button>`
+            ? `<button type="button" class="btn-primary btn-sm" data-action="request-notif-permission">앱 알림 허용하기</button>
+               <button type="button" class="btn-secondary btn-sm" data-action="refresh-notif-status">상태 다시 확인</button>`
             : ''
         }
         <label class="inline-check">
@@ -1370,6 +1383,11 @@ function renderNotificationControlsCard(state, { inSettings = false } = {}) {
           <span>새 업무·결재 알림음 켜기</span>
         </label>
       </div>
+      ${
+        fallbackGuide && perm !== 'granted'
+          ? `<p class="notif-guide-box">${escapeHtml(fallbackGuide)}</p>`
+          : ''
+      }
       ${inSettings ? '' : renderPwaInstallCard(state)}
     </section>
   `;
