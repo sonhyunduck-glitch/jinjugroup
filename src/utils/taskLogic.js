@@ -591,6 +591,21 @@ export function canActorDeleteTask(task, actor) {
   return Boolean(actor.isAdmin) || isTaskAuthor(task, actor);
 }
 
+export function isCommentAuthor(comment, actor) {
+  if (!comment || !actor) return false;
+  const commentAccId = String(comment.accountId || '').trim();
+  const actorAccId = String(actor.accountId || '').trim();
+  if (commentAccId && actorAccId && commentAccId === actorAccId) {
+    return true;
+  }
+  return canActorMatchPerson(comment, actor);
+}
+
+export function canActorDeleteComment(comment, actor) {
+  if (!comment || !actor) return false;
+  return Boolean(actor.isAdmin) || isCommentAuthor(comment, actor);
+}
+
 /**
  * 담당자별 개별 확인 토글 (본인 계정으로 로그인한 담당자만 처리 가능)
  */

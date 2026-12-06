@@ -14,6 +14,7 @@ import {
   buildDefaultApprovalLineForType,
   canActorActOnApprovalStep,
   canActorConfirmVerifier,
+  canActorDeleteComment,
   canActorDeleteTask,
   canActorEditTask,
   getApprovalSummary,
@@ -612,7 +613,14 @@ export function renderTaskDetailModal(state) {
                     <div class="comment-item">
                       <div class="comment-head">
                         <strong>${escapeHtml(c.role)} ${escapeHtml(c.name)}</strong>
-                        <span class="muted">${escapeHtml(formatTimestamp(c.createdAt))}</span>
+                        <div class="comment-head-right">
+                          <span class="muted">${escapeHtml(formatTimestamp(c.createdAt))}</span>
+                          ${
+                            canActorDeleteComment(c, session)
+                              ? `<button type="button" class="btn-comment-delete" data-action="delete-comment" data-id="${escapeHtml(task.id)}" data-comment-id="${escapeHtml(c.id)}" aria-label="댓글 삭제">삭제</button>`
+                              : ''
+                          }
+                        </div>
                       </div>
                       <p>${escapeHtml(c.text)}</p>
                     </div>

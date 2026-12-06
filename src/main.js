@@ -76,6 +76,7 @@ import {
   applyApprovalAction,
   buildApprovalStepsFromTemplate,
   buildDefaultApprovalLineForType,
+  canActorDeleteComment,
   canActorDeleteTask,
   canActorEditTask,
   createId,
@@ -1376,6 +1377,29 @@ function handleClick(e) {
       break;
     }
 
+    case 'delete-comment': {
+      const idx = state.data.tasks.findIndex((t) => t.id === target.dataset.id);
+      if (idx === -1) return;
+      const task = state.data.tasks[idx];
+      const commentId = target.dataset.commentId;
+      const targetComment = (task.comments || []).find((c) => c.id === commentId);
+      if (!targetComment) return;
+      if (!canActorDeleteComment(targetComment, state.session)) {
+        showToast('댓글 작성자 또는 관리자 계정만 삭제할 수 있습니다.', 'error');
+        return;
+      }
+      if (!window.confirm('이 댓글을 삭제하시겠습니까?')) return;
+      state.data.tasks[idx] = {
+        ...task,
+        comments: (task.comments || []).filter((c) => c.id !== commentId),
+        updatedAt: new Date().toISOString(),
+        updatedBy: `${state.currentProfile.role} ${state.currentProfile.name}`.trim(),
+      };
+      render();
+      persistData('댓글이 삭제되었습니다.');
+      break;
+    }
+
     case 'copy-share': {
       const task = state.data.tasks.find((t) => t.id === target.dataset.id);
       if (!task) return;
@@ -2148,6 +2172,7 @@ async function handleSubmit(e) {
       ...(task.comments || []),
       {
         id: createId('cmt'),
+        accountId: state.session?.accountId || '',
         role: state.currentProfile.role,
         name: state.currentProfile.name,
         text,
