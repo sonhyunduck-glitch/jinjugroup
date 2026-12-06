@@ -306,6 +306,327 @@ export async function unlockNotificationAudio() {
   }
 }
 
+export const VAPID_PUBLIC_KEY =
+  'BC4gXOIpMmcvC8sSB7EFjt6YRVKGK8zB79OrgsjnblU7nnLQ8KomLJ4ZwRMdQr9BWDylMaUffyHSXqoW-anJ8n8';
+
+export function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+export function getPushHeaders(storageConfig) {
+  const cleanKey = String(storageConfig?.supabaseAnonKey || '').trim();
+  const headers = {
+    'Content-Type': 'application/json',
+    apikey: cleanKey,
+  };
+  if (cleanKey && cleanKey.split('.').length === 3) {
+    headers.Authorization = `Bearer ${cleanKey}`;
+  }
+  return headers;
+}
+
+function canUseSupabasePush(storageConfig) {
+  return Boolean(
+    storageConfig?.mode === 'supabase' &&
+      String(storageConfig?.supabaseUrl || '').trim() &&
+      String(storageConfig?.supabaseAnonKey || '').trim()
+  );
+}
+
+export async function getCurrentPushSubscription() {
+  if (
+    typeof window === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
+    return null;
+  }
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    return await registration.pushManager.getSubscription();
+  } catch {
+    return null;
+  }
+}
+
+export async function subscribeDeviceToWebPush(storageConfig, session) {
+  if (
+    typeof window === 'undefined' ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window) ||
+    getBrowserNotificationPermission() !== 'granted' ||
+    !session?.name ||
+    !canUseSupabasePush(storageConfig)
+  ) {
+    return { ok: false, reason: 'unavailable', endpoint: '' };
+  }
+
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY),
+      });
+    }
+
+    const subJson = typeof subscription.toJSON === 'function' ? subscription.toJSON() : {};
+    const endpoint = String(subscription.endpoint || subJson.endpoint || '').trim();
+    const p256dh = String(subJson.keys?.p256dh || '').trim();
+    const auth = String(subJson.keys?.auth || '').trim();
+    if (!endpoint || !p256dh || !auth) {
+      return { ok: false, reason: 'invalid_subscription', endpoint: '' };
+    }
+
+    const baseUrl = String(storageConfig.supabaseUrl).replace(/\/+$/, '');
+    const res = await fetch(
+      `${baseUrl}/rest/v1/jinju_push_subscriptions?on_conflict=endpoint`,
+      {
+        method: 'POST',
+        headers: {
+          ...getPushHeaders(storageConfig),
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify({
+          endpoint,
+          p256dh,
+          auth,
+          account_id: String(session.accountId || session.id || ''),
+          person_name: String(session.name || ''),
+          user_agent: String(navigator.userAgent || '').slice(0, 300),
+          updated_at: new Date().toISOString(),
+        }),
+      }
+    );
+
+    if (!res.ok) {
+      return { ok: false, reason: `http_${res.status}`, endpoint };
+    }
+    return { ok: true, endpoint };
+  } catch (error) {
+    return { ok: false, reason: error?.message || 'subscribe_failed', endpoint: '' };
+  }
+}
+
+export async function unsubscribeDeviceFromWebPush(storageConfig) {
+  try {
+    const subscription = await getCurrentPushSubscription();
+    const endpoint = String(subscription?.endpoint || '').trim();
+    if (subscription) {
+      await subscription.unsubscribe().catch(() => {});
+    }
+    if (endpoint && canUseSupabasePush(storageConfig)) {
+      const baseUrl = String(storageConfig.supabaseUrl).replace(/\/+$/, '');
+      await fetch(
+        `${baseUrl}/rest/v1/jinju_push_subscriptions?endpoint=eq.${encodeURIComponent(endpoint)}`,
+        {
+          method: 'DELETE',
+          headers: getPushHeaders(storageConfig),
+        }
+      ).catch(() => {});
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function sendRemoteWebPush(storageConfig, payload) {
+  if (!canUseSupabasePush(storageConfig) || !payload) {
+    return { ok: false, skipped: true };
+  }
+  try {
+    const baseUrl = String(storageConfig.supabaseUrl).replace(/\/+$/, '');
+    const res = await fetch(`${baseUrl}/functions/v1/send-push`, {
+      method: 'POST',
+      headers: getPushHeaders(storageConfig),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      return { ok: false, status: res.status };
+    }
+    const data = await res.json().catch(() => ({}));
+    return { ok: true, ...data };
+  } catch (error) {
+    return { ok: false, reason: error?.message || 'send_push_failed' };
+  }
+}
+
+export function buildPushEventForTaskAction(actionKind, task, actor, extra = {}) {
+  if (!task || !actionKind) return null;
+  const actorName = String(actor?.name || '').trim();
+  const senderAccountId = String(actor?.accountId || actor?.id || '').trim();
+  const senderEndpoint = String(extra?.senderEndpoint || '').trim();
+  const authorName = String(task.author?.name || task.owner || '').trim();
+  const baseUrl = './';
+  const taskId = String(task.id || '').trim();
+  const titleText = String(task.title || '업무').trim();
+
+  if (actionKind === 'create') {
+    const isUrgent = task.priority === '긴급';
+    const approval = getApprovalSummary(task);
+    const assigneeSummary = getAssigneeSummary(task);
+    const targets = new Set();
+
+    if (!isUrgent) {
+      if (
+        (approval.overallStatus === '결재대기' || approval.overallStatus === '결재진행중') &&
+        approval.currentStep?.name
+      ) {
+        targets.add(approval.currentStep.name);
+      }
+      assigneeSummary.assignees.forEach((a) => {
+        if (a?.name) targets.add(a.name);
+      });
+      targets.delete(actorName);
+    }
+
+    if (!isUrgent && targets.size === 0) return null;
+
+    return {
+      title: isUrgent ? `긴급 업무: ${titleText}` : `새 업무 등록: ${titleText}`,
+      body: isUrgent
+        ? `${actorName || '담당자'}님이 긴급 업무를 등록했습니다.`
+        : `${actorName || '작성자'}님이 새 업무를 등록했습니다.`,
+      taskId,
+      url: baseUrl,
+      tag: `task-create-${taskId}`,
+      broadcastExceptSender: isUrgent,
+      targetPeople: isUrgent ? [] : Array.from(targets),
+      senderAccountId,
+      senderEndpoint,
+    };
+  }
+
+  if (actionKind === 'approve_step') {
+    const approval = getApprovalSummary(task);
+    const verification = getVerificationSummary(task);
+    if (approval.overallStatus === '최종승인') {
+      const targets = new Set(
+        [authorName, ...verification.verifiers.map((v) => v?.name)].filter(Boolean)
+      );
+      targets.delete(actorName);
+      if (targets.size === 0) return null;
+      return {
+        title: `결재 완료: ${titleText}`,
+        body: `${actorName}님의 승인으로 최종 결재가 완료되었습니다.`,
+        taskId,
+        url: baseUrl,
+        tag: `task-approved-${taskId}`,
+        targetPeople: Array.from(targets),
+        senderAccountId,
+        senderEndpoint,
+      };
+    }
+
+    const nextApprover =
+      approval.overallStatus === '결재대기' || approval.overallStatus === '결재진행중'
+        ? approval.currentStep?.name
+        : '';
+    if (!nextApprover || nextApprover === actorName) return null;
+    return {
+      title: `결재 차례: ${titleText}`,
+      body: `${actorName}님이 승인하여 ${nextApprover}님 결재 차례입니다.`,
+      taskId,
+      url: baseUrl,
+      tag: `task-turn-${taskId}-${nextApprover}`,
+      targetPeople: [nextApprover],
+      senderAccountId,
+      senderEndpoint,
+    };
+  }
+
+  if (actionKind === 'hold_step') {
+    const targets = new Set([authorName].filter(Boolean));
+    targets.delete(actorName);
+    if (targets.size === 0) return null;
+    return {
+      title: `보류 알림: ${titleText}`,
+      body: extra?.reason
+        ? `${actorName}님이 보류했습니다: ${extra.reason}`
+        : `${actorName}님이 결재를 보류했습니다.`,
+      taskId,
+      url: baseUrl,
+      tag: `task-hold-${taskId}`,
+      targetPeople: Array.from(targets),
+      senderAccountId,
+      senderEndpoint,
+    };
+  }
+
+  if (actionKind === 'resubmit') {
+    const approval = getApprovalSummary(task);
+    const nextApprover =
+      approval.overallStatus === '결재대기' || approval.overallStatus === '결재진행중'
+        ? approval.currentStep?.name
+        : '';
+    if (!nextApprover || nextApprover === actorName) return null;
+    return {
+      title: `재상신: ${titleText}`,
+      body: `${actorName}님이 보완 후 다시 결재를 요청했습니다.`,
+      taskId,
+      url: baseUrl,
+      tag: `task-resubmit-${taskId}-${nextApprover}`,
+      targetPeople: [nextApprover],
+      senderAccountId,
+      senderEndpoint,
+    };
+  }
+
+  if (actionKind === 'comment') {
+    const targets = new Set();
+    if (authorName) targets.add(authorName);
+    getAssigneeSummary(task).assignees.forEach((a) => {
+      if (a?.name) targets.add(a.name);
+    });
+    getVerificationSummary(task).verifiers.forEach((v) => {
+      if (v?.name) targets.add(v.name);
+    });
+    (Array.isArray(task.approvalLine) ? task.approvalLine : []).forEach((step) => {
+      if (step?.name) targets.add(step.name);
+    });
+    targets.delete(actorName);
+    if (targets.size === 0) return null;
+    const preview = String(extra?.commentText || '').trim().slice(0, 60);
+    return {
+      title: `새 댓글: ${titleText}`,
+      body: preview ? `${actorName}: ${preview}` : `${actorName}님이 댓글을 남겼습니다.`,
+      taskId,
+      url: baseUrl,
+      tag: `task-comment-${taskId}`,
+      targetPeople: Array.from(targets),
+      senderAccountId,
+      senderEndpoint,
+    };
+  }
+
+  if (actionKind === 'confirm') {
+    const targets = new Set([authorName].filter(Boolean));
+    targets.delete(actorName);
+    if (targets.size === 0) return null;
+    return {
+      title: `확인 완료: ${titleText}`,
+      body: `${actorName}님이 확인을 완료했습니다.`,
+      taskId,
+      url: baseUrl,
+      tag: `task-confirm-${taskId}`,
+      targetPeople: Array.from(targets),
+      senderAccountId,
+      senderEndpoint,
+    };
+  }
+
+  return null;
+}
+
 export async function playNotificationSound() {
   if (typeof window === 'undefined') return;
   try {

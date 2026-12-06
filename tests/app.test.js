@@ -43,6 +43,7 @@ import {
   updateStaffMember,
   updateTaskTypeConfig,
 } from '../src/utils/taskLogic.js';
+import { buildPushEventForTaskAction } from '../src/utils/notifications.js';
 import { createInitialData } from '../src/utils/seed.js';
 import {
   authenticateAccount,
@@ -635,4 +636,82 @@ test('only task author can edit, and only author or admin account can delete', (
   assert.equal(canActorDeleteTask(legacyAdminTask, adminSession), true);
   assert.equal(canActorEditTask(legacyAdminTask, otherStaffSession), false);
   assert.equal(canActorDeleteTask(legacyAdminTask, otherStaffSession), false);
+});
+
+test('buildPushEventForTaskAction targets exact recipients and broadcasts urgent tasks', () => {
+  const actor = { accountId: 'acc_son', role: '부장', name: '손현덕' };
+  const sampleTask = {
+    id: 'task_100',
+    title: '빈소 냉방 점검',
+    priority: '일반',
+    author: { role: '관리이사', name: '박성율' },
+    assignees: [{ role: '과장', name: '김정민' }, { role: '부장', name: '손현덕' }],
+    verifiers: [{ role: '관리이사', name: '박성율' }],
+    useApprovalLine: true,
+    approvalLine: [
+      { id: 's1', stepLabel: '1차 검토', role: '부장', name: '하준봉', status: '대기' },
+      { id: 's2', stepLabel: '최종 승인', role: '대표이사', name: '김은종', status: '대기' },
+    ],
+  };
+
+  const createNormal = buildPushEventForTaskAction('create', sampleTask, actor);
+  assert.equal(createNormal.broadcastExceptSender, false);
+  assert.deepEqual(createNormal.targetPeople.sort(), ['김정민', '하준봉'].sort());
+  assert.equal(createNormal.senderAccountId, 'acc_son');
+
+  const urgentTask = { ...sampleTask, priority: '긴급' };
+  const createUrgent = buildPushEventForTaskAction('create', urgentTask, actor);
+  assert.equal(createUrgent.broadcastExceptSender, true);
+  assert.match(createUrgent.title, /긴급 업무/);
+
+  const midApproveTask = {
+    ...sampleTask,
+    approvalLine: [
+      { id: 's1', stepLabel: '1차 검토', role: '부장', name: '하준봉', status: '승인' },
+      { id: 's2', stepLabel: '최종 승인', role: '대표이사', name: '김은종', status: '대기' },
+    ],
+  };
+  const nextTurn = buildPushEventForTaskAction('approve_step', midApproveTask, {
+    accountId: 'acc_ha',
+    role: '부장',
+    name: '하준봉',
+  });
+  assert.deepEqual(nextTurn.targetPeople, ['김은종']);
+
+  const finalApproveTask = {
+    ...sampleTask,
+    approvalLine: [
+      { id: 's1', stepLabel: '1차 검토', role: '부장', name: '하준봉', status: '승인' },
+      { id: 's2', stepLabel: '최종 승인', role: '대표이사', name: '김은종', status: '승인' },
+    ],
+  };
+  const finalPush = buildPushEventForTaskAction('approve_step', finalApproveTask, {
+    accountId: 'acc_kim_ceo',
+    role: '대표이사',
+    name: '김은종',
+  });
+  assert.deepEqual(finalPush.targetPeople, ['박성율']);
+
+  const holdPush = buildPushEventForTaskAction('hold_step', sampleTask, actor, { reason: '비용 재확인' });
+  assert.deepEqual(holdPush.targetPeople, ['박성율']);
+  assert.match(holdPush.body, /비용 재확인/);
+
+  const resubmitPush = buildPushEventForTaskAction('resubmit', sampleTask, {
+    accountId: 'acc_park',
+    role: '관리이사',
+    name: '박성율',
+  });
+  assert.deepEqual(resubmitPush.targetPeople, ['하준봉']);
+
+  const commentPush = buildPushEventForTaskAction('comment', sampleTask, actor, { commentText: '확인 부탁드립니다' });
+  assert.ok(!commentPush.targetPeople.includes('손현덕'));
+  assert.ok(commentPush.targetPeople.includes('박성율'));
+  assert.ok(commentPush.targetPeople.includes('김정민'));
+
+  const confirmPush = buildPushEventForTaskAction('confirm', sampleTask, {
+    accountId: 'acc_kjm',
+    role: '과장',
+    name: '김정민',
+  });
+  assert.deepEqual(confirmPush.targetPeople, ['박성율']);
 });

@@ -30,3 +30,25 @@ create policy "jinju_store_update"
   on public.jinju_store for update
   using (true)
   with check (true);
+
+-- 백그라운드 Web Push 구독 저장 테이블 (앱 종료 시에도 푸시 발송용)
+create table if not exists public.jinju_push_subscriptions (
+  endpoint text primary key,
+  account_id text not null default '',
+  username text not null default '',
+  role text not null default '',
+  name text not null default '',
+  subscription jsonb not null,
+  user_agent text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+alter table public.jinju_push_subscriptions enable row level security;
+
+grant select, insert, update, delete on table public.jinju_push_subscriptions to anon, authenticated;
+
+drop policy if exists "jinju_push_all" on public.jinju_push_subscriptions;
+create policy "jinju_push_all"
+  on public.jinju_push_subscriptions for all
+  using (true)
+  with check (true);
