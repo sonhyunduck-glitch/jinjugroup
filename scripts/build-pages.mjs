@@ -11,7 +11,7 @@ async function copyStaticAssets() {
   await fs.rm(outDir, { recursive: true, force: true });
   await fs.mkdir(outDir, { recursive: true });
 
-  const items = ['index.html', 'manifest.webmanifest', 'sw.js', 'assets', 'src'];
+  const items = ['index.html', 'apk.html', 'manifest.webmanifest', 'sw.js', 'assets', 'src'];
   for (const item of items) {
     const srcPath = path.join(rootDir, item);
     const destPath = path.join(outDir, item);

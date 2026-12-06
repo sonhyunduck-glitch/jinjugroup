@@ -26,10 +26,17 @@ try {
     Write-Warning 'android\app\google-services.json 파일이 아직 없습니다. APK는 정상 빌드되지만 FCM 푸시는 google-services.json 추가 후 재빌드해야 동작합니다.'
   }
 
+  $keystoreProps = Join-Path $root 'android\keystore.properties'
+  $buildRelease = Test-Path $keystoreProps
+
   Push-Location (Join-Path $root 'android')
   try {
     .\gradlew.bat assembleDebug --no-daemon
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($buildRelease) {
+      .\gradlew.bat assembleRelease --no-daemon
+      if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
   } finally {
     Pop-Location
   }
@@ -38,8 +45,14 @@ try {
   if (Test-Path $apkPath) {
     $outApk = Join-Path $root '진주업무공유-debug.apk'
     Copy-Item $apkPath $outApk -Force
-    Write-Host "APK 빌드 완료: $apkPath"
-    Write-Host "복사본: $outApk"
+    Write-Host "Debug APK 빌드 완료: $outApk"
+  }
+
+  $relApkPath = Join-Path $root 'android\app\build\outputs\apk\release\app-release.apk'
+  if (Test-Path $relApkPath) {
+    $outRelApk = Join-Path $root 'jinju-workshare.apk'
+    Copy-Item $relApkPath $outRelApk -Force
+    Write-Host "Release APK 빌드 완료: $outRelApk"
   }
 } finally {
   Pop-Location
