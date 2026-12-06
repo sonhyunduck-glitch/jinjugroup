@@ -2,6 +2,10 @@
   "appId": "com.jinjufuneral.workshare",
   "appName": "진주업무공유",
   "webDir": "dist",
+  "server": {
+    "url": "https://sonhyunduck-glitch.github.io/jinjugroup/",
+    "allowNavigation": ["sonhyunduck-glitch.github.io"]
+  },
   "plugins": {
     "PushNotifications": {
       "presentationOptions": ["badge", "sound", "alert"]
