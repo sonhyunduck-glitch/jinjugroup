@@ -551,17 +551,14 @@ function handleClick(e) {
     case 'switch-view': {
       state.view = target.dataset.view;
       if (state.view === 'monthly') {
-        if (!state.selectedDate) state.selectedDate = state.todayISO;
-        const dt = parseDateISO(state.selectedDate);
-        state.selectedYear = dt.getFullYear();
-        state.selectedMonth = dt.getMonth() + 1;
+        const now = new Date();
+        state.todayISO = formatDateISO(now);
+        state.selectedDate = state.todayISO;
+        state.selectedYear = now.getFullYear();
+        state.selectedMonth = now.getMonth() + 1;
       }
       render();
-      if (state.view === 'monthly') {
-        scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
-      } else {
-        window.scrollTo(0, 0);
-      }
+      window.scrollTo(0, 0);
       break;
     }
 
@@ -592,7 +589,7 @@ function handleClick(e) {
       }
       state.selectedDate = resolveMonthFocusDate(state.selectedYear, state.selectedMonth);
       render();
-      scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
+      window.scrollTo(0, 0);
       break;
     }
 
@@ -605,7 +602,7 @@ function handleClick(e) {
       }
       state.selectedDate = resolveMonthFocusDate(state.selectedYear, state.selectedMonth);
       render();
-      scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
+      window.scrollTo(0, 0);
       break;
     }
 
@@ -628,8 +625,10 @@ function handleClick(e) {
       state.selectedYear = now.getFullYear();
       state.selectedMonth = now.getMonth() + 1;
       render();
-      if (state.view === 'monthly') {
+      if (state.view === 'monthly' && state.monthlySubMode === 'list') {
         scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
+      } else if (state.view === 'monthly') {
+        window.scrollTo(0, 0);
       }
       break;
     }
@@ -637,7 +636,9 @@ function handleClick(e) {
     case 'set-monthly-sub': {
       state.monthlySubMode = target.dataset.mode || 'calendar';
       render();
-      scrollToFocusedMonthDay(state.selectedDate, { smooth: false });
+      if (state.monthlySubMode === 'calendar') {
+        window.scrollTo(0, 0);
+      }
       break;
     }
 
@@ -649,7 +650,6 @@ function handleClick(e) {
         state.selectedYear = dt.getFullYear();
         state.selectedMonth = dt.getMonth() + 1;
         render();
-        scrollToFocusedMonthDay(d, { smooth: true });
       }
       break;
     }
@@ -672,7 +672,7 @@ function handleClick(e) {
       state.selectedDate = resolveMonthFocusDate(state.selectedYear, state.selectedMonth);
       state.view = 'monthly';
       render();
-      scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
+      window.scrollTo(0, 0);
       break;
     }
 

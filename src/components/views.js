@@ -529,7 +529,10 @@ export function renderMonthlyView(state) {
                     data-action="select-month-date"
                     data-date="${escapeHtml(cell.date)}"
                   >
-                    <span class="cal-day-num ${dayCls}">${cell.day}</span>
+                    <div class="cal-cell-head">
+                      <span class="cal-day-num ${dayCls}">${cell.day}</span>
+                      ${isToday ? '<span class="cal-today-tag">오늘</span>' : ''}
+                    </div>
                     ${
                       list.length > 0
                         ? `<div class="cal-indicators">
