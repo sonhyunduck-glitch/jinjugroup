@@ -239,12 +239,20 @@ export async function showSystemNotification({ title, body, tag = 'jinju-worksha
     badge: './assets/icon-192.png',
     tag,
     renotify: true,
+    silent: false,
+    vibrate: [200, 100, 200],
     data: { taskId },
   };
 
   try {
     if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration();
+      let reg = await navigator.serviceWorker.getRegistration();
+      if (!reg && navigator.serviceWorker.ready) {
+        reg = await Promise.race([
+          navigator.serviceWorker.ready,
+          new Promise((resolve) => setTimeout(() => resolve(null), 800)),
+        ]);
+      }
       if (reg && typeof reg.showNotification === 'function') {
         await reg.showNotification(title, options);
         return true;
@@ -266,22 +274,56 @@ export async function showSystemNotification({ title, body, tag = 'jinju-worksha
   }
 }
 
-export function playNotificationSound() {
-  if (typeof window === 'undefined') return;
+let sharedAudioCtx = null;
+
+function getSharedAudioContext() {
+  if (typeof window === 'undefined') return null;
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  if (!AudioCtx) return;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new AudioCtx();
+  }
+  return sharedAudioCtx;
+}
 
+export async function unlockNotificationAudio() {
   try {
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
+    const ctx = getSharedAudioContext();
+    if (!ctx) return false;
+    if (ctx.state === 'running') return true;
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    // iOS/Android Web Audio unlock via 1-sample silent buffer inside user gesture
+    const buf = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.start(0);
+    return ctx.state === 'running';
+  } catch {
+    return false;
+  }
+}
 
+export async function playNotificationSound() {
+  if (typeof window === 'undefined') return;
+  try {
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    if (ctx.state !== 'running') return;
+
+    const now = ctx.currentTime;
     const playTone = (freq, startOffset, duration) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
+      osc.type = 'triangle';
       osc.frequency.setValueAtTime(freq, now + startOffset);
       gain.gain.setValueAtTime(0.001, now + startOffset);
-      gain.gain.exponentialRampToValueAtTime(0.12, now + startOffset + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.28, now + startOffset + 0.02);
       gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -290,10 +332,8 @@ export function playNotificationSound() {
     };
 
     playTone(587.33, 0, 0.14); // D5
-    playTone(880.0, 0.11, 0.22); // A5
-    setTimeout(() => {
-      ctx.close().catch(() => {});
-    }, 500);
+    playTone(880.0, 0.12, 0.16); // A5
+    playTone(1174.66, 0.24, 0.24); // D6
   } catch {
     // Autoplay policy may block before first user interaction
   }

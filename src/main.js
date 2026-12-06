@@ -51,6 +51,7 @@ import {
   playNotificationSound,
   requestBrowserNotificationPermission,
   showSystemNotification,
+  unlockNotificationAudio,
 } from './utils/notifications.js';
 import { createInitialData } from './utils/seed.js';
 import {
@@ -159,6 +160,9 @@ async function persistData(successMsg = '') {
   state.syncStatus = 'saving';
   updateSyncPill();
   const result = await storage.save(state.data);
+  if (result.updatedAt) {
+    state.data.updatedAt = result.updatedAt;
+  }
   state.backendLabel = storage.getBackendLabel();
   if (result.ok) {
     state.syncStatus = 'idle';
@@ -200,12 +204,19 @@ function pushNotifications(newItems) {
 
   if (state.notifPrefs?.soundEnabled !== false) {
     playNotificationSound();
+    try {
+      navigator.vibrate?.([180, 80, 180]);
+    } catch {
+      // ignore
+    }
   }
 
   const top = newItems[0];
   showToast(`🔔 ${top.title}`, top.kind === 'urgent' ? 'error' : 'info');
 
-  if (state.notifPermission === 'granted') {
+  const perm = getBrowserNotificationPermission();
+  state.notifPermission = perm;
+  if (perm === 'granted') {
     showSystemNotification({
       title: top.title,
       body: top.body,
@@ -774,6 +785,7 @@ function handleClick(e) {
     }
 
     case 'request-notif-permission': {
+      unlockNotificationAudio();
       requestBrowserNotificationPermission().then((perm) => {
         state.notifPermission = perm;
         render();
@@ -803,6 +815,7 @@ function handleClick(e) {
     }
 
     case 'test-notification': {
+      unlockNotificationAudio();
       const item = createNotificationItem({
         kind: 'approval',
         title: '[테스트 알림] 진주장례식장 업무공유',
@@ -1980,6 +1993,13 @@ async function handleSubmit(e) {
 }
 
 async function bootstrap() {
+  const unlockOnce = () => {
+    unlockNotificationAudio();
+  };
+  document.addEventListener('pointerdown', unlockOnce, { passive: true });
+  document.addEventListener('touchstart', unlockOnce, { passive: true });
+  document.addEventListener('keydown', unlockOnce, { passive: true });
+
   document.addEventListener('click', handleClick);
   document.addEventListener('change', handleChange);
   document.addEventListener('input', handleInput);
@@ -2053,7 +2073,11 @@ async function bootstrap() {
 
   render();
 
-  setInterval(pollRemoteUpdates, 15000);
+  setInterval(pollRemoteUpdates, 8000);
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', pollRemoteUpdates);
+    window.addEventListener('online', pollRemoteUpdates);
+  }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       pollRemoteUpdates();

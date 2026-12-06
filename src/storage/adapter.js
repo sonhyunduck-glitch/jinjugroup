@@ -364,9 +364,10 @@ export class StorageAdapter {
   }
 
   async save(data) {
+    const updatedAt = new Date().toISOString();
     const payload = {
       ...data,
-      updatedAt: new Date().toISOString(),
+      updatedAt,
     };
     writeLocalData(payload);
     this.lastSyncError = '';
@@ -374,20 +375,20 @@ export class StorageAdapter {
     if (this.activeBackend === 'supabase' && this.config.supabaseUrl && this.config.supabaseAnonKey) {
       try {
         await saveSupabase(this.config, payload);
-        return { ok: true, backend: 'supabase' };
+        return { ok: true, backend: 'supabase', updatedAt };
       } catch (err) {
         this.lastSyncError = err.message;
-        return { ok: false, backend: 'local', error: err.message };
+        return { ok: false, backend: 'local', error: err.message, updatedAt };
       }
     }
 
     if (this.activeBackend === 'gsheets' && this.config.gsheetsWebAppUrl) {
       try {
         await saveGoogleSheets(this.config, payload);
-        return { ok: true, backend: 'gsheets' };
+        return { ok: true, backend: 'gsheets', updatedAt };
       } catch (err) {
         this.lastSyncError = err.message;
-        return { ok: false, backend: 'local', error: err.message };
+        return { ok: false, backend: 'local', error: err.message, updatedAt };
       }
     }
 
@@ -399,14 +400,14 @@ export class StorageAdapter {
           body: JSON.stringify(payload),
         });
         if (!res.ok) throw new Error(`서버 저장 실패 (${res.status})`);
-        return { ok: true, backend: 'server' };
+        return { ok: true, backend: 'server', updatedAt };
       } catch (err) {
         this.lastSyncError = err.message;
-        return { ok: false, backend: 'local', error: err.message };
+        return { ok: false, backend: 'local', error: err.message, updatedAt };
       }
     }
 
-    return { ok: true, backend: 'local' };
+    return { ok: true, backend: 'local', updatedAt };
   }
 
   async fetchRemoteLatest() {
