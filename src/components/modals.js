@@ -4,7 +4,7 @@
 
 import { formatDateDisplay, formatTimestamp } from '../utils/date.js';
 import { escapeHtml, icon } from '../utils/dom.js';
-import { getMobileNotificationContext } from '../utils/notifications.js';
+import { getMobileNotificationContext, isCapacitorNative } from '../utils/notifications.js';
 import {
   APPROVAL_POLICIES,
   CATEGORIES,
@@ -652,6 +652,48 @@ export function renderTaskDetailModal(state) {
   `;
 }
 
+function renderApkDownloadCard({ compact = false } = {}) {
+  if (isCapacitorNative()) return '';
+  if (typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent || '')) {
+    return '';
+  }
+  const mobileCtx = getMobileNotificationContext();
+  const isAndroidKakao =
+    mobileCtx.isInAppBrowser &&
+    typeof navigator !== 'undefined' &&
+    /Android/i.test(navigator.userAgent || '');
+
+  const chromeIntentUrl =
+    'intent://sonhyunduck-glitch.github.io/jinjugroup/apk.html?ext=1#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' +
+    encodeURIComponent('https://sonhyunduck-glitch.github.io/jinjugroup/apk.html?ext=1') +
+    ';end';
+
+  const actionHref = isAndroidKakao ? chromeIntentUrl : './apk.html';
+  const btnText = isAndroidKakao ? 'Chrome에서 APK 받기' : 'APK 설치하기';
+
+  if (compact) {
+    return `
+      <div class="pwa-install-card apk-install-card">
+        <div class="pwa-install-text">
+          <strong>안드로이드 전용 앱(APK) 설치</strong>
+          <span class="muted">앱이 완전히 꺼져도 소리·진동 알림이 오는 전용 앱입니다.</span>
+        </div>
+        <a class="btn-primary btn-sm pwa-install-btn" href="${escapeHtml(actionHref)}">${escapeHtml(btnText)}</a>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="pwa-install-card apk-install-card">
+      <div class="pwa-install-text">
+        <strong>안드로이드 전용 앱(APK) 설치 (권장)</strong>
+        <span class="muted">카카오톡 안에서 눌러도 Chrome으로 전환해 전용 APK를 설치할 수 있습니다.</span>
+      </div>
+      <a class="btn-primary btn-sm pwa-install-btn" href="${escapeHtml(actionHref)}">${escapeHtml(btnText)}</a>
+    </div>
+  `;
+}
+
 export function renderPwaInstallCard(state, { compact = false } = {}) {
   if (state.pwaInstalled) {
     if (compact) return '';
@@ -742,6 +784,7 @@ export function renderLoginScreen(state) {
           <button type="button" class="btn-chip" data-action="open-settings" data-tab="storage">저장소 연결 설정</button>
         </div>
         ${renderPwaInstallCard(state, { compact: true })}
+        ${renderApkDownloadCard({ compact: true })}
         <p class="login-help">계정 발급 및 비밀번호 문의는 관리자에게 요청해 주세요.</p>
       </div>
     </div>
@@ -1389,9 +1432,9 @@ function renderNotificationControlsCard(state, { inSettings = false } = {}) {
           : ''
       }
       ${
-        inSettings || (typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.())
+        inSettings || isCapacitorNative()
           ? ''
-          : renderPwaInstallCard(state)
+          : `${renderPwaInstallCard(state)}${renderApkDownloadCard({ compact: false })}`
       }
     </section>
   `;

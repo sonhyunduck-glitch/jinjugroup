@@ -2681,6 +2681,15 @@ button {
 
 .pwa-install-btn {
   white-space: nowrap;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.apk-install-card {
+  border-color: #c7d2fe;
+  background: #eef2ff;
 }
 
 .notif-guide-box {
