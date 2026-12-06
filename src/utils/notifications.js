@@ -397,10 +397,14 @@ export async function subscribeDeviceToWebPush(storageConfig, session) {
         },
         body: JSON.stringify({
           endpoint,
-          p256dh,
-          auth,
           account_id: String(session.accountId || session.id || ''),
-          person_name: String(session.name || ''),
+          username: String(session.username || ''),
+          role: String(session.role || ''),
+          name: String(session.name || ''),
+          subscription: {
+            endpoint,
+            keys: { p256dh, auth },
+          },
           user_agent: String(navigator.userAgent || '').slice(0, 300),
           updated_at: new Date().toISOString(),
         }),
@@ -463,33 +467,59 @@ export async function sendRemoteWebPush(storageConfig, payload) {
 export function buildPushEventForTaskAction(actionKind, task, actor, extra = {}) {
   if (!task || !actionKind) return null;
   const actorName = String(actor?.name || '').trim();
+  const actorRole = String(actor?.role || '').trim();
   const senderAccountId = String(actor?.accountId || actor?.id || '').trim();
   const senderEndpoint = String(extra?.senderEndpoint || '').trim();
-  const authorName = String(task.author?.name || task.owner || '').trim();
+  const authorPerson = task.author?.name
+    ? { role: String(task.author.role || '').trim(), name: String(task.author.name).trim() }
+    : task.owner
+      ? { role: '', name: String(task.owner).trim() }
+      : null;
   const baseUrl = './';
   const taskId = String(task.id || '').trim();
   const titleText = String(task.title || '업무').trim();
+
+  const isSameAsActor = (person) => {
+    const pName = String(person?.name || '').trim();
+    const pRole = String(person?.role || '').trim();
+    if (!pName || !actorName || pName !== actorName) return false;
+    return !pRole || !actorRole || pRole === actorRole;
+  };
+
+  const collectTargets = (peopleList) => {
+    const map = new Map();
+    for (const p of peopleList) {
+      const name = String(p?.name || '').trim();
+      const role = String(p?.role || '').trim();
+      if (!name || isSameAsActor({ role, name })) continue;
+      const key = `${role}|${name}`;
+      if (!map.has(key)) {
+        map.set(key, { role, name });
+      }
+    }
+    return Array.from(map.values());
+  };
 
   if (actionKind === 'create') {
     const isUrgent = task.priority === '긴급';
     const approval = getApprovalSummary(task);
     const assigneeSummary = getAssigneeSummary(task);
-    const targets = new Set();
+    const rawTargets = [];
 
     if (!isUrgent) {
       if (
         (approval.overallStatus === '결재대기' || approval.overallStatus === '결재진행중') &&
         approval.currentStep?.name
       ) {
-        targets.add(approval.currentStep.name);
+        rawTargets.push({ role: approval.currentStep.role, name: approval.currentStep.name });
       }
       assigneeSummary.assignees.forEach((a) => {
-        if (a?.name) targets.add(a.name);
+        if (a?.name) rawTargets.push({ role: a.role, name: a.name });
       });
-      targets.delete(actorName);
     }
 
-    if (!isUrgent && targets.size === 0) return null;
+    const targetPeople = isUrgent ? [] : collectTargets(rawTargets);
+    if (!isUrgent && targetPeople.length === 0) return null;
 
     return {
       title: isUrgent ? `긴급 업무: ${titleText}` : `새 업무 등록: ${titleText}`,
@@ -500,7 +530,7 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
       url: baseUrl,
       tag: `task-create-${taskId}`,
       broadcastExceptSender: isUrgent,
-      targetPeople: isUrgent ? [] : Array.from(targets),
+      targetPeople,
       senderAccountId,
       senderEndpoint,
     };
@@ -510,44 +540,44 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
     const approval = getApprovalSummary(task);
     const verification = getVerificationSummary(task);
     if (approval.overallStatus === '최종승인') {
-      const targets = new Set(
-        [authorName, ...verification.verifiers.map((v) => v?.name)].filter(Boolean)
-      );
-      targets.delete(actorName);
-      if (targets.size === 0) return null;
+      const targetPeople = collectTargets([
+        authorPerson,
+        ...verification.verifiers.map((v) => ({ role: v?.role, name: v?.name })),
+      ]);
+      if (targetPeople.length === 0) return null;
       return {
         title: `결재 완료: ${titleText}`,
         body: `${actorName}님의 승인으로 최종 결재가 완료되었습니다.`,
         taskId,
         url: baseUrl,
         tag: `task-approved-${taskId}`,
-        targetPeople: Array.from(targets),
+        targetPeople,
         senderAccountId,
         senderEndpoint,
       };
     }
 
-    const nextApprover =
+    const nextStep =
       approval.overallStatus === '결재대기' || approval.overallStatus === '결재진행중'
-        ? approval.currentStep?.name
-        : '';
-    if (!nextApprover || nextApprover === actorName) return null;
+        ? approval.currentStep
+        : null;
+    const targetPeople = collectTargets([nextStep]);
+    if (targetPeople.length === 0) return null;
     return {
       title: `결재 차례: ${titleText}`,
-      body: `${actorName}님이 승인하여 ${nextApprover}님 결재 차례입니다.`,
+      body: `${actorName}님이 승인하여 ${targetPeople[0].name}님 결재 차례입니다.`,
       taskId,
       url: baseUrl,
-      tag: `task-turn-${taskId}-${nextApprover}`,
-      targetPeople: [nextApprover],
+      tag: `task-turn-${taskId}-${targetPeople[0].name}`,
+      targetPeople,
       senderAccountId,
       senderEndpoint,
     };
   }
 
   if (actionKind === 'hold_step') {
-    const targets = new Set([authorName].filter(Boolean));
-    targets.delete(actorName);
-    if (targets.size === 0) return null;
+    const targetPeople = collectTargets([authorPerson]);
+    if (targetPeople.length === 0) return null;
     return {
       title: `보류 알림: ${titleText}`,
       body: extra?.reason
@@ -556,7 +586,7 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
       taskId,
       url: baseUrl,
       tag: `task-hold-${taskId}`,
-      targetPeople: Array.from(targets),
+      targetPeople,
       senderAccountId,
       senderEndpoint,
     };
@@ -564,37 +594,32 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
 
   if (actionKind === 'resubmit') {
     const approval = getApprovalSummary(task);
-    const nextApprover =
+    const nextStep =
       approval.overallStatus === '결재대기' || approval.overallStatus === '결재진행중'
-        ? approval.currentStep?.name
-        : '';
-    if (!nextApprover || nextApprover === actorName) return null;
+        ? approval.currentStep
+        : null;
+    const targetPeople = collectTargets([nextStep]);
+    if (targetPeople.length === 0) return null;
     return {
       title: `재상신: ${titleText}`,
       body: `${actorName}님이 보완 후 다시 결재를 요청했습니다.`,
       taskId,
       url: baseUrl,
-      tag: `task-resubmit-${taskId}-${nextApprover}`,
-      targetPeople: [nextApprover],
+      tag: `task-resubmit-${taskId}-${targetPeople[0].name}`,
+      targetPeople,
       senderAccountId,
       senderEndpoint,
     };
   }
 
   if (actionKind === 'comment') {
-    const targets = new Set();
-    if (authorName) targets.add(authorName);
-    getAssigneeSummary(task).assignees.forEach((a) => {
-      if (a?.name) targets.add(a.name);
-    });
-    getVerificationSummary(task).verifiers.forEach((v) => {
-      if (v?.name) targets.add(v.name);
-    });
-    (Array.isArray(task.approvalLine) ? task.approvalLine : []).forEach((step) => {
-      if (step?.name) targets.add(step.name);
-    });
-    targets.delete(actorName);
-    if (targets.size === 0) return null;
+    const targetPeople = collectTargets([
+      authorPerson,
+      ...getAssigneeSummary(task).assignees,
+      ...getVerificationSummary(task).verifiers,
+      ...(Array.isArray(task.approvalLine) ? task.approvalLine : []),
+    ]);
+    if (targetPeople.length === 0) return null;
     const preview = String(extra?.commentText || '').trim().slice(0, 60);
     return {
       title: `새 댓글: ${titleText}`,
@@ -602,23 +627,22 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
       taskId,
       url: baseUrl,
       tag: `task-comment-${taskId}`,
-      targetPeople: Array.from(targets),
+      targetPeople,
       senderAccountId,
       senderEndpoint,
     };
   }
 
   if (actionKind === 'confirm') {
-    const targets = new Set([authorName].filter(Boolean));
-    targets.delete(actorName);
-    if (targets.size === 0) return null;
+    const targetPeople = collectTargets([authorPerson]);
+    if (targetPeople.length === 0) return null;
     return {
       title: `확인 완료: ${titleText}`,
       body: `${actorName}님이 확인을 완료했습니다.`,
       taskId,
       url: baseUrl,
       tag: `task-confirm-${taskId}`,
-      targetPeople: Array.from(targets),
+      targetPeople,
       senderAccountId,
       senderEndpoint,
     };

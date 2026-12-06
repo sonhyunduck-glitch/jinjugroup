@@ -656,7 +656,10 @@ test('buildPushEventForTaskAction targets exact recipients and broadcasts urgent
 
   const createNormal = buildPushEventForTaskAction('create', sampleTask, actor);
   assert.equal(createNormal.broadcastExceptSender, false);
-  assert.deepEqual(createNormal.targetPeople.sort(), ['김정민', '하준봉'].sort());
+  assert.deepEqual(
+    createNormal.targetPeople.map((p) => p.name).sort(),
+    ['김정민', '하준봉'].sort()
+  );
   assert.equal(createNormal.senderAccountId, 'acc_son');
 
   const urgentTask = { ...sampleTask, priority: '긴급' };
@@ -676,7 +679,7 @@ test('buildPushEventForTaskAction targets exact recipients and broadcasts urgent
     role: '부장',
     name: '하준봉',
   });
-  assert.deepEqual(nextTurn.targetPeople, ['김은종']);
+  assert.deepEqual(nextTurn.targetPeople, [{ role: '대표이사', name: '김은종' }]);
 
   const finalApproveTask = {
     ...sampleTask,
@@ -690,10 +693,10 @@ test('buildPushEventForTaskAction targets exact recipients and broadcasts urgent
     role: '대표이사',
     name: '김은종',
   });
-  assert.deepEqual(finalPush.targetPeople, ['박성율']);
+  assert.deepEqual(finalPush.targetPeople, [{ role: '관리이사', name: '박성율' }]);
 
   const holdPush = buildPushEventForTaskAction('hold_step', sampleTask, actor, { reason: '비용 재확인' });
-  assert.deepEqual(holdPush.targetPeople, ['박성율']);
+  assert.deepEqual(holdPush.targetPeople, [{ role: '관리이사', name: '박성율' }]);
   assert.match(holdPush.body, /비용 재확인/);
 
   const resubmitPush = buildPushEventForTaskAction('resubmit', sampleTask, {
@@ -701,17 +704,18 @@ test('buildPushEventForTaskAction targets exact recipients and broadcasts urgent
     role: '관리이사',
     name: '박성율',
   });
-  assert.deepEqual(resubmitPush.targetPeople, ['하준봉']);
+  assert.deepEqual(resubmitPush.targetPeople, [{ role: '부장', name: '하준봉' }]);
 
   const commentPush = buildPushEventForTaskAction('comment', sampleTask, actor, { commentText: '확인 부탁드립니다' });
-  assert.ok(!commentPush.targetPeople.includes('손현덕'));
-  assert.ok(commentPush.targetPeople.includes('박성율'));
-  assert.ok(commentPush.targetPeople.includes('김정민'));
+  const commentNames = commentPush.targetPeople.map((p) => p.name);
+  assert.ok(!commentNames.includes('손현덕'));
+  assert.ok(commentNames.includes('박성율'));
+  assert.ok(commentNames.includes('김정민'));
 
   const confirmPush = buildPushEventForTaskAction('confirm', sampleTask, {
     accountId: 'acc_kjm',
     role: '과장',
     name: '김정민',
   });
-  assert.deepEqual(confirmPush.targetPeople, ['박성율']);
+  assert.deepEqual(confirmPush.targetPeople, [{ role: '관리이사', name: '박성율' }]);
 });
