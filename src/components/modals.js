@@ -1388,7 +1388,11 @@ function renderNotificationControlsCard(state, { inSettings = false } = {}) {
           ? `<p class="notif-guide-box">${escapeHtml(fallbackGuide)}</p>`
           : ''
       }
-      ${inSettings ? '' : renderPwaInstallCard(state)}
+      ${
+        inSettings || (typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.())
+          ? ''
+          : renderPwaInstallCard(state)
+      }
     </section>
   `;
 }

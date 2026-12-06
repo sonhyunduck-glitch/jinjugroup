@@ -110,7 +110,7 @@ button {
 .top-header {
   background: var(--primary);
   color: #ffffff;
-  padding: 10px 14px;
+  padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
