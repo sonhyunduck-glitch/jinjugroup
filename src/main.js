@@ -47,6 +47,7 @@ import {
   createNotificationItem,
   diffTasksForNotifications,
   getBrowserNotificationPermission,
+  getMobileNotificationContext,
   playNotificationSound,
   requestBrowserNotificationPermission,
   showSystemNotification,
@@ -290,84 +291,86 @@ function render() {
 
   app.innerHTML = `
     <div class="app-shell">
-      <header class="top-header">
-        <div class="brand-area">
-          <div class="brand-mark" aria-hidden="true">진주</div>
-          <div class="brand-text">
-            <h1>진주장례식장 업무공유</h1>
-            <p class="brand-sub">일·월·연 업무관리 및 지시사항 결재</p>
+      <div class="sticky-top-shell">
+        <header class="top-header">
+          <div class="brand-area">
+            <div class="brand-mark" aria-hidden="true">진주</div>
+            <div class="brand-text">
+              <h1>진주장례식장 업무공유</h1>
+              <p class="brand-sub">일·월·연 업무관리 및 지시사항 결재</p>
+            </div>
           </div>
-        </div>
 
-        <nav class="desktop-nav" aria-label="주 메뉴">
-          <button type="button" class="nav-tab ${state.view === 'daily' ? 'active' : ''}" data-action="switch-view" data-view="daily">
-            ${icon('calendar', 'icon-sm')}<span>일간 관리</span>
+          <nav class="desktop-nav" aria-label="주 메뉴">
+            <button type="button" class="nav-tab ${state.view === 'daily' ? 'active' : ''}" data-action="switch-view" data-view="daily">
+              ${icon('calendar', 'icon-sm')}<span>일간 관리</span>
+            </button>
+            <button type="button" class="nav-tab ${state.view === 'monthly' ? 'active' : ''}" data-action="switch-view" data-view="monthly">
+              ${icon('grid', 'icon-sm')}<span>월간 관리</span>
+            </button>
+            <button type="button" class="nav-tab ${state.view === 'yearly' ? 'active' : ''}" data-action="switch-view" data-view="yearly">
+              ${icon('barChart', 'icon-sm')}<span>연간 관리</span>
+            </button>
+            <button type="button" class="nav-tab ${state.view === 'approval' ? 'active' : ''}" data-action="switch-view" data-view="approval">
+              ${icon('checkSquare', 'icon-sm')}<span>지시·결재함</span>
+              ${pendingApprovals > 0 ? `<em class="nav-badge">${pendingApprovals}</em>` : ''}
+            </button>
+          </nav>
+
+          <div class="header-actions">
+            <button type="button" id="sync-status-pill" class="sync-pill" data-action="open-settings" data-tab="storage" title="저장소 설정 및 무료 클라우드 안내">
+              ${icon('cloud', 'icon-sm')}<span>${escapeHtml(state.backendLabel)}</span>
+            </button>
+            ${
+              state.pwaInstallPrompt && !state.pwaInstalled
+                ? `<button type="button" class="header-install-btn" data-action="install-pwa" title="홈 화면에 앱 설치">앱 설치</button>`
+                : ''
+            }
+            <button type="button" class="icon-btn bell-btn" data-action="open-notifications" aria-label="앱 알림함" title="앱 알림함">
+              ${icon('bell', 'icon-sm')}
+              ${unreadNotifs > 0 ? `<em class="bell-badge">${unreadNotifs > 9 ? '9+' : unreadNotifs}</em>` : ''}
+            </button>
+            ${
+              isAdmin
+                ? `<button type="button" class="header-manage-btn" data-action="open-settings" data-tab="accounts" title="계정·직책·직원 관리">
+                    <span>계정·직원</span>
+                  </button>`
+                : ''
+            }
+            <button type="button" class="profile-pill" data-action="open-settings" data-tab="profile" title="내 정보 및 비밀번호 변경">
+              ${icon('user', 'icon-sm')}
+              <span>${escapeHtml(`${state.currentProfile.role || ''} ${state.currentProfile.name || ''}`.trim() || state.session.username)}</span>
+            </button>
+            <button type="button" class="icon-btn" data-action="open-settings" data-tab="${isAdmin ? 'accounts' : 'profile'}" aria-label="설정">
+              ${icon('settings', 'icon-sm')}
+            </button>
+          </div>
+        </header>
+
+        <nav class="mobile-top-nav" aria-label="모바일 주 메뉴">
+          <button type="button" class="mtop-btn ${state.view === 'daily' ? 'active' : ''}" data-action="switch-view" data-view="daily">
+            ${icon('calendar', 'icon-sm')}<span>일간</span>
           </button>
-          <button type="button" class="nav-tab ${state.view === 'monthly' ? 'active' : ''}" data-action="switch-view" data-view="monthly">
-            ${icon('grid', 'icon-sm')}<span>월간 관리</span>
+          <button type="button" class="mtop-btn ${state.view === 'monthly' ? 'active' : ''}" data-action="switch-view" data-view="monthly">
+            ${icon('grid', 'icon-sm')}<span>월간</span>
           </button>
-          <button type="button" class="nav-tab ${state.view === 'yearly' ? 'active' : ''}" data-action="switch-view" data-view="yearly">
-            ${icon('barChart', 'icon-sm')}<span>연간 관리</span>
+          <button type="button" class="mtop-btn ${state.view === 'yearly' ? 'active' : ''}" data-action="switch-view" data-view="yearly">
+            ${icon('barChart', 'icon-sm')}<span>연간</span>
           </button>
-          <button type="button" class="nav-tab ${state.view === 'approval' ? 'active' : ''}" data-action="switch-view" data-view="approval">
-            ${icon('checkSquare', 'icon-sm')}<span>지시·결재함</span>
-            ${pendingApprovals > 0 ? `<em class="nav-badge">${pendingApprovals}</em>` : ''}
+          <button type="button" class="mtop-btn ${state.view === 'approval' ? 'active' : ''}" data-action="switch-view" data-view="approval">
+            ${icon('checkSquare', 'icon-sm')}
+            <span>결재함</span>
+            ${pendingApprovals > 0 ? `<em class="mnav-badge">${pendingApprovals}</em>` : ''}
+          </button>
+          <button type="button" class="mtop-btn mtop-add" data-action="open-create" data-date="${escapeHtml(state.selectedDate)}" aria-label="새 업무 등록">
+            ${icon('plus', 'icon-sm')}<span>등록</span>
           </button>
         </nav>
-
-        <div class="header-actions">
-          <button type="button" id="sync-status-pill" class="sync-pill" data-action="open-settings" data-tab="storage" title="저장소 설정 및 무료 클라우드 안내">
-            ${icon('cloud', 'icon-sm')}<span>${escapeHtml(state.backendLabel)}</span>
-          </button>
-          ${
-            state.pwaInstallPrompt && !state.pwaInstalled
-              ? `<button type="button" class="header-install-btn" data-action="install-pwa" title="홈 화면에 앱 설치">앱 설치</button>`
-              : ''
-          }
-          <button type="button" class="icon-btn bell-btn" data-action="open-notifications" aria-label="앱 알림함" title="앱 알림함">
-            ${icon('bell', 'icon-sm')}
-            ${unreadNotifs > 0 ? `<em class="bell-badge">${unreadNotifs > 9 ? '9+' : unreadNotifs}</em>` : ''}
-          </button>
-          ${
-            isAdmin
-              ? `<button type="button" class="header-manage-btn" data-action="open-settings" data-tab="accounts" title="계정·직책·직원 관리">
-                  <span>계정·직원</span>
-                </button>`
-              : ''
-          }
-          <button type="button" class="profile-pill" data-action="open-settings" data-tab="profile" title="내 정보 및 비밀번호 변경">
-            ${icon('user', 'icon-sm')}
-            <span>${escapeHtml(`${state.currentProfile.role || ''} ${state.currentProfile.name || ''}`.trim() || state.session.username)}</span>
-          </button>
-          <button type="button" class="icon-btn" data-action="open-settings" data-tab="${isAdmin ? 'accounts' : 'profile'}" aria-label="설정">
-            ${icon('settings', 'icon-sm')}
-          </button>
-        </div>
-      </header>
+      </div>
 
       <main class="main-container">
         ${mainContent}
       </main>
-
-      <nav class="mobile-bottom-nav" aria-label="모바일 하단 메뉴">
-        <button type="button" class="mnav-btn ${state.view === 'daily' ? 'active' : ''}" data-action="switch-view" data-view="daily">
-          ${icon('calendar', 'icon-sm')}<span>일간</span>
-        </button>
-        <button type="button" class="mnav-btn ${state.view === 'monthly' ? 'active' : ''}" data-action="switch-view" data-view="monthly">
-          ${icon('grid', 'icon-sm')}<span>월간</span>
-        </button>
-        <button type="button" class="mnav-btn mnav-add" data-action="open-create" data-date="${escapeHtml(state.selectedDate)}" aria-label="새 업무 등록">
-          ${icon('plus', 'icon-md')}<span>등록</span>
-        </button>
-        <button type="button" class="mnav-btn ${state.view === 'yearly' ? 'active' : ''}" data-action="switch-view" data-view="yearly">
-          ${icon('barChart', 'icon-sm')}<span>연간</span>
-        </button>
-        <button type="button" class="mnav-btn ${state.view === 'approval' ? 'active' : ''}" data-action="switch-view" data-view="approval">
-          ${icon('checkSquare', 'icon-sm')}
-          <span>결재함</span>
-          ${pendingApprovals > 0 ? `<em class="mnav-badge">${pendingApprovals}</em>` : ''}
-        </button>
-      </nav>
     </div>
 
     ${renderTaskFormModal(state)}
@@ -510,6 +513,29 @@ async function copyText(text, successMsg) {
   }
 }
 
+function scrollToFocusedMonthDay(dateStr, { smooth = true } = {}) {
+  if (!dateStr || typeof document === 'undefined') return;
+  requestAnimationFrame(() => {
+    const el = document.getElementById(`month-day-${dateStr}`);
+    if (el) {
+      el.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'center' });
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        // ignore
+      }
+    }
+  });
+}
+
+function resolveMonthFocusDate(year, month) {
+  const prefix = `${year}-${String(month).padStart(2, '0')}`;
+  if (state.todayISO && state.todayISO.startsWith(prefix)) {
+    return state.todayISO;
+  }
+  return `${prefix}-01`;
+}
+
 function handleClick(e) {
   const target = e.target.closest('[data-action]');
   if (!target) return;
@@ -524,7 +550,18 @@ function handleClick(e) {
   switch (action) {
     case 'switch-view': {
       state.view = target.dataset.view;
+      if (state.view === 'monthly') {
+        if (!state.selectedDate) state.selectedDate = state.todayISO;
+        const dt = parseDateISO(state.selectedDate);
+        state.selectedYear = dt.getFullYear();
+        state.selectedMonth = dt.getMonth() + 1;
+      }
       render();
+      if (state.view === 'monthly') {
+        scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
+      } else {
+        window.scrollTo(0, 0);
+      }
       break;
     }
 
@@ -553,8 +590,9 @@ function handleClick(e) {
       } else {
         state.selectedMonth -= 1;
       }
-      state.selectedDate = `${state.selectedYear}-${String(state.selectedMonth).padStart(2, '0')}-01`;
+      state.selectedDate = resolveMonthFocusDate(state.selectedYear, state.selectedMonth);
       render();
+      scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
       break;
     }
 
@@ -565,8 +603,9 @@ function handleClick(e) {
       } else {
         state.selectedMonth += 1;
       }
-      state.selectedDate = `${state.selectedYear}-${String(state.selectedMonth).padStart(2, '0')}-01`;
+      state.selectedDate = resolveMonthFocusDate(state.selectedYear, state.selectedMonth);
       render();
+      scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
       break;
     }
 
@@ -589,12 +628,16 @@ function handleClick(e) {
       state.selectedYear = now.getFullYear();
       state.selectedMonth = now.getMonth() + 1;
       render();
+      if (state.view === 'monthly') {
+        scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
+      }
       break;
     }
 
     case 'set-monthly-sub': {
       state.monthlySubMode = target.dataset.mode || 'calendar';
       render();
+      scrollToFocusedMonthDay(state.selectedDate, { smooth: false });
       break;
     }
 
@@ -606,7 +649,13 @@ function handleClick(e) {
         state.selectedYear = dt.getFullYear();
         state.selectedMonth = dt.getMonth() + 1;
         render();
+        scrollToFocusedMonthDay(d, { smooth: true });
       }
+      break;
+    }
+
+    case 'focus-month-day': {
+      scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
       break;
     }
 
@@ -614,14 +663,16 @@ function handleClick(e) {
       state.selectedDate = target.dataset.date || state.selectedDate;
       state.view = 'daily';
       render();
+      window.scrollTo(0, 0);
       break;
     }
 
     case 'open-month-from-year': {
       state.selectedMonth = Number(target.dataset.month || 1);
-      state.selectedDate = `${state.selectedYear}-${String(state.selectedMonth).padStart(2, '0')}-01`;
+      state.selectedDate = resolveMonthFocusDate(state.selectedYear, state.selectedMonth);
       state.view = 'monthly';
       render();
+      scrollToFocusedMonthDay(state.selectedDate, { smooth: true });
       break;
     }
 
@@ -734,7 +785,18 @@ function handleClick(e) {
             tag: 'jinju-perm-ok',
           });
         } else if (perm === 'denied') {
-          showToast('브라우저 설정에서 알림이 차단되어 있습니다.', 'error');
+          showToast('브라우저에서 알림이 차단되어 있습니다. 주소창 설정에서 허용해 주세요.', 'error');
+        } else if (perm === 'unsupported') {
+          const mobileCtx = getMobileNotificationContext();
+          if (mobileCtx.isInAppBrowser) {
+            showToast('인앱 브라우저에서는 알림을 지원하지 않습니다. Chrome/Safari로 열어 주세요.', 'error');
+          } else if (mobileCtx.isIos && !mobileCtx.isStandalone) {
+            showToast('iPhone에서는 [공유 → 홈 화면에 추가]로 앱 설치 후 알림을 허용할 수 있습니다.', 'info');
+          } else {
+            showToast('이 브라우저는 OS 푸시 알림을 지원하지 않습니다.', 'info');
+          }
+        } else {
+          showToast('알림 권한 창이 뜨지 않으면 주소창 왼쪽 설정 아이콘 → 알림을 허용해 주세요.', 'info');
         }
       });
       break;

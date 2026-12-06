@@ -404,6 +404,69 @@ export function renderDailyView(state) {
   `;
 }
 
+function renderMonthlyGroupedList(state, monthFilteredAll, prefix) {
+  const grouped = new Map();
+  for (const t of monthFilteredAll) {
+    if (!t?.date) continue;
+    if (!grouped.has(t.date)) grouped.set(t.date, []);
+    grouped.get(t.date).push(t);
+  }
+
+  // 해당일이 이번 달에 속하면 업무가 0건이어도 포커싱 섹션으로 항상 포함
+  if (state.selectedDate && state.selectedDate.startsWith(prefix) && !grouped.has(state.selectedDate)) {
+    grouped.set(state.selectedDate, []);
+  }
+
+  const dates = Array.from(grouped.keys()).sort((a, b) => a.localeCompare(b));
+  if (dates.length === 0) {
+    return `<div class="empty-state compact"><p>${state.selectedMonth}월에 등록된 업무가 없습니다.</p></div>`;
+  }
+
+  return `
+    <div class="month-grouped-list">
+      ${dates
+        .map((date) => {
+          const dayTasks = grouped.get(date) || [];
+          const isFocused = date === state.selectedDate;
+          const isToday = date === state.todayISO;
+          return `
+            <section
+              id="month-day-${escapeHtml(date)}"
+              tabindex="-1"
+              class="month-day-group ${isFocused ? 'is-focused' : ''} ${isToday ? 'is-today-group' : ''}"
+            >
+              <div class="panel-header-row month-day-head">
+                <div class="month-day-title-wrap">
+                  <h3>${escapeHtml(formatDateDisplay(date))}</h3>
+                  <div class="month-day-badges">
+                    ${isToday ? '<span class="badge badge-directive">오늘</span>' : ''}
+                    ${isFocused ? '<span class="badge badge-handover">선택일</span>' : ''}
+                    <span class="badge badge-category">${dayTasks.length}건</span>
+                  </div>
+                </div>
+                <div class="panel-header-actions">
+                  <button type="button" class="btn-secondary btn-sm" data-action="jump-daily" data-date="${escapeHtml(date)}">일간 화면</button>
+                  <button type="button" class="btn-primary btn-sm" data-action="open-create" data-date="${escapeHtml(date)}">
+                    ${icon('plus', 'icon-sm')}
+                    <span>등록</span>
+                  </button>
+                </div>
+              </div>
+              <div class="task-list">
+                ${
+                  dayTasks.length > 0
+                    ? dayTasks.map((t) => renderTaskCard(t, { session: state.session })).join('')
+                    : `<div class="empty-state compact"><p>이 날짜에 등록된 업무가 없습니다.</p></div>`
+                }
+              </div>
+            </section>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
 export function renderMonthlyView(state) {
   const year = state.selectedYear;
   const month = state.selectedMonth;
@@ -419,7 +482,6 @@ export function renderMonthlyView(state) {
   }
 
   const cells = getMonthMatrix(year, month);
-  const selectedDayTasks = filterTasks(byDate.get(state.selectedDate) || [], state.filters);
   const monthFilteredAll = filterTasks(monthTasksAll, state.filters);
 
   return `
@@ -439,7 +501,7 @@ export function renderMonthlyView(state) {
             <button type="button" class="${state.monthlySubMode === 'calendar' ? 'active' : ''}" data-action="set-monthly-sub" data-mode="calendar">달력형</button>
             <button type="button" class="${state.monthlySubMode === 'list' ? 'active' : ''}" data-action="set-monthly-sub" data-mode="list">목록형</button>
           </div>
-          <button type="button" class="btn-secondary btn-sm" data-action="go-today">이번달</button>
+          <button type="button" class="btn-secondary btn-sm" data-action="go-today">오늘·이번달</button>
         </div>
       </div>
 
@@ -487,33 +549,28 @@ export function renderMonthlyView(state) {
         <div class="selected-day-panel">
           <div class="panel-header-row">
             <div>
-              <h3>${escapeHtml(formatDateDisplay(state.selectedDate))} 업무 (${selectedDayTasks.length}건)</h3>
+              <h3>${month}월 일자별 전체 업무 (총 ${monthFilteredAll.length}건)</h3>
             </div>
             <div class="panel-header-actions">
-              <button type="button" class="btn-secondary btn-sm" data-action="jump-daily" data-date="${escapeHtml(state.selectedDate)}">일간 화면</button>
+              <button type="button" class="btn-secondary btn-sm" data-action="focus-month-day">선택일 이동</button>
               <button type="button" class="btn-primary btn-sm" data-action="open-create" data-date="${escapeHtml(state.selectedDate)}">
                 ${icon('plus', 'icon-sm')}
-                <span>등록</span>
+                <span>선택일 등록</span>
               </button>
             </div>
           </div>
-          <div class="task-list">
-            ${
-              selectedDayTasks.length > 0
-                ? selectedDayTasks.map((t) => renderTaskCard(t, { session: state.session })).join('')
-                : `<div class="empty-state compact"><p>이 날짜에 등록된 업무가 없습니다.</p></div>`
-            }
-          </div>
+          ${renderFilterBar(state.filters, getTaskTypes(state.data))}
+          ${renderMonthlyGroupedList(state, monthFilteredAll, prefix)}
         </div>
       `
           : `
         ${renderFilterBar(state.filters, getTaskTypes(state.data))}
-        <div class="task-list">
-          ${
-            monthFilteredAll.length > 0
-              ? monthFilteredAll.map((t) => renderTaskCard(t, { showDate: true, session: state.session })).join('')
-              : `<div class="empty-state"><p>${month}월에 조건에 맞는 업무가 없습니다.</p></div>`
-          }
+        <div class="selected-day-panel">
+          <div class="panel-header-row">
+            <h3>${month}월 일자별 전체 업무 (총 ${monthFilteredAll.length}건)</h3>
+            <button type="button" class="btn-secondary btn-sm" data-action="focus-month-day">선택일 이동</button>
+          </div>
+          ${renderMonthlyGroupedList(state, monthFilteredAll, prefix)}
         </div>
       `
       }

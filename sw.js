@@ -2,7 +2,7 @@
  * 진주장례식장 업무공유 Service Worker (PWA 앱 설치 · 오프라인 앱 셸 캐시 · 알림 지원)
  */
 
-const CACHE_NAME = 'jinju-pwa-v1';
+const CACHE_NAME = 'jinju-pwa-v2';
 const APP_SHELL_URLS = [
   './',
   './index.html',

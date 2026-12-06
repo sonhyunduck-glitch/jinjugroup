@@ -4,6 +4,7 @@
 
 import { formatDateDisplay, formatTimestamp } from '../utils/date.js';
 import { escapeHtml, icon } from '../utils/dom.js';
+import { getMobileNotificationContext } from '../utils/notifications.js';
 import {
   APPROVAL_POLICIES,
   CATEGORIES,
@@ -1205,6 +1206,8 @@ export function renderSettingsModal(state) {
               ${renderPwaInstallCard(state)}
             </section>
 
+            ${renderNotificationControlsCard(state, { inSettings: true })}
+
             <section class="settings-card">
               <h3>데이터 백업 · 복원 (JSON)</h3>
               <p class="muted">현재 저장된 모든 일자별/월별/연별 업무 및 결재 데이터를 파일로 보관하거나 복원합니다.</p>
@@ -1316,20 +1319,59 @@ export function renderSettingsModal(state) {
   `;
 }
 
+function renderNotificationControlsCard(state, { inSettings = false } = {}) {
+  const perm = state.notifPermission || 'default';
+  const soundOn = state.notifPrefs?.soundEnabled !== false;
+  const mobileCtx = getMobileNotificationContext();
+
+  let permLabel = '미설정 (아래 버튼을 눌러 OS/모바일 앱 알림을 허용하세요)';
+  if (perm === 'granted') {
+    permLabel = '허용됨 (PC·모바일 푸시 알림 수신 가능)';
+  } else if (perm === 'denied') {
+    permLabel = '차단됨 (브라우저 주소창 왼쪽 설정 아이콘 → 권한에서 알림을 허용해 주세요)';
+  } else if (perm === 'unsupported') {
+    if (mobileCtx.isInAppBrowser) {
+      permLabel = '인앱 브라우저(카카오톡·네이버 등)에서는 알림 창이 뜨지 않습니다 — 기본 브라우저(Chrome/Safari)로 열어 주세요';
+    } else if (mobileCtx.isIos && !mobileCtx.isStandalone) {
+      permLabel = 'iPhone Safari에서는 먼저 [공유(↑) → 홈 화면에 추가]로 앱을 설치한 뒤 실행해야 알림 창이 뜹니다';
+    } else {
+      permLabel = '이 브라우저는 시스템 푸시 알림을 지원하지 않습니다 (인앱 알림음·배지는 동작)';
+    }
+  }
+
+  return `
+    <section class="settings-card notif-controls-card">
+      <div class="section-head-between">
+        <h3>실시간 푸시 · 앱 알림 설정</h3>
+        <div class="manage-row-actions">
+          ${
+            inSettings
+              ? '<button type="button" class="btn-secondary btn-sm" data-action="open-notifications">앱 알림함 열기</button>'
+              : ''
+          }
+          <button type="button" class="btn-chip" data-action="test-notification">테스트 알림</button>
+        </div>
+      </div>
+      <p class="muted">브라우저 알림 상태: <strong>${escapeHtml(permLabel)}</strong></p>
+      <div class="notif-control-row">
+        ${
+          perm !== 'granted'
+            ? `<button type="button" class="btn-primary btn-sm" data-action="request-notif-permission">앱 알림 허용하기</button>`
+            : ''
+        }
+        <label class="inline-check">
+          <input type="checkbox" id="toggle-notif-sound" ${soundOn ? 'checked' : ''} />
+          <span>새 업무·결재 알림음 켜기</span>
+        </label>
+      </div>
+      ${inSettings ? '' : renderPwaInstallCard(state)}
+    </section>
+  `;
+}
+
 export function renderNotificationsModal(state) {
   if (!state.notificationsOpen) return '';
   const list = state.notifications || [];
-  const perm = state.notifPermission || 'default';
-  const soundOn = state.notifPrefs?.soundEnabled !== false;
-
-  const permLabel =
-    perm === 'granted'
-      ? '허용됨 (PC·모바일 푸시 알림 수신 가능)'
-      : perm === 'denied'
-        ? '차단됨 (브라우저 주소창 자물쇠 아이콘에서 알림 허용 가능)'
-        : perm === 'unsupported'
-          ? '이 브라우저는 시스템 푸시 알림을 지원하지 않습니다 (인앱 알림만 동작)'
-          : '미설정 (아래 버튼을 눌러 OS/모바일 앱 알림을 허용하세요)';
 
   return `
     <div class="modal-backdrop" data-action="close-modal">
@@ -1340,25 +1382,7 @@ export function renderNotificationsModal(state) {
         </div>
 
         <div class="modal-body form-stack">
-          <section class="settings-card notif-controls-card">
-            <div class="section-head-between">
-              <h3>실시간 푸시 · 알림 설정</h3>
-              <button type="button" class="btn-chip" data-action="test-notification">테스트 알림 보내기</button>
-            </div>
-            <p class="muted">브라우저 알림 상태: <strong>${escapeHtml(permLabel)}</strong></p>
-            <div class="notif-control-row">
-              ${
-                perm !== 'granted' && perm !== 'unsupported'
-                  ? `<button type="button" class="btn-primary btn-sm" data-action="request-notif-permission">앱 알림 허용하기</button>`
-                  : ''
-              }
-              <label class="inline-check">
-                <input type="checkbox" id="toggle-notif-sound" ${soundOn ? 'checked' : ''} />
-                <span>새 업무·결재 알림음 켜기</span>
-              </label>
-            </div>
-            ${renderPwaInstallCard(state)}
-          </section>
+          ${renderNotificationControlsCard(state, { inSettings: false })}
 
           <section class="settings-card">
             <div class="section-head-between">

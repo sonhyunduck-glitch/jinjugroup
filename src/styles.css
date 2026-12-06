@@ -100,10 +100,14 @@ button {
   flex-direction: column;
 }
 
-.top-header {
+.sticky-top-shell {
   position: sticky;
   top: 0;
   z-index: 30;
+  box-shadow: var(--shadow-sm);
+}
+
+.top-header {
   background: var(--primary);
   color: #ffffff;
   padding: 10px 14px;
@@ -111,7 +115,6 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  box-shadow: var(--shadow-sm);
 }
 
 .brand-area {
@@ -234,7 +237,7 @@ button {
   width: 100%;
   max-width: 1120px;
   margin: 0 auto;
-  padding: 12px 12px calc(86px + env(safe-area-inset-bottom));
+  padding: 12px 12px calc(28px + env(safe-area-inset-bottom));
   flex: 1;
 }
 
@@ -1263,62 +1266,94 @@ button {
   margin: 0;
 }
 
-/* Mobile Portrait Bottom Navigation */
-.mobile-bottom-nav {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  z-index: 35;
+/* Mobile Top Navigation (never obscured by Android bottom system buttons) */
+.mobile-top-nav {
   background: var(--surface);
-  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
-  box-shadow: 0 -2px 10px rgba(23, 32, 51, 0.06);
+  padding: 4px 6px;
+  gap: 4px;
 }
 
-.mnav-btn {
+.mtop-btn {
   position: relative;
   border: none;
   background: transparent;
   color: var(--text-sub);
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 6px 2px;
-  font-size: 0.72rem;
+  gap: 4px;
+  padding: 7px 2px;
+  border-radius: 9px;
+  font-size: 0.78rem;
   font-weight: 600;
-  min-height: 50px;
+  min-height: 38px;
+  white-space: nowrap;
 }
 
-.mnav-btn.active {
+.mtop-btn.active {
+  background: var(--accent-soft);
   color: var(--primary);
   font-weight: 800;
 }
 
-.mnav-add {
+.mtop-add {
   background: var(--primary);
   color: #ffffff;
-  border-radius: 12px;
-  margin: 3px 4px;
-  min-height: 44px;
+  font-weight: 700;
 }
 
 .mnav-badge {
   position: absolute;
-  top: 4px;
-  right: 16%;
+  top: 2px;
+  right: 4px;
   background: #dc2626;
   color: #ffffff;
   font-style: normal;
-  font-size: 0.65rem;
+  font-size: 0.62rem;
   font-weight: 700;
-  padding: 0 5px;
+  padding: 0 4px;
   border-radius: 999px;
-  line-height: 1.4;
+  line-height: 1.35;
+}
+
+.month-grouped-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.month-day-group {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  scroll-margin-top: 116px;
+  outline: none;
+}
+
+.month-day-group.is-focused {
+  border: 2px solid var(--accent);
+  background: #f8fbff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.month-day-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.month-day-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* Modals (Bottom Sheet on Mobile Portrait, Centered on PC) */
@@ -1330,13 +1365,13 @@ button {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 0;
+  padding: 0 0 env(safe-area-inset-bottom);
 }
 
 .modal-dialog {
   background: var(--surface);
   width: 100%;
-  max-height: 92dvh;
+  max-height: calc(100dvh - 16px - env(safe-area-inset-bottom));
   border-radius: 18px 18px 0 0;
   display: flex;
   flex-direction: column;
@@ -2284,6 +2319,16 @@ button {
   align-items: center;
 }
 
+/* Very narrow portrait mobile adjustments (<= 520px) */
+@media (max-width: 520px) {
+  .header-install-btn {
+    display: none;
+  }
+  .modal-footer {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+}
+
 /* Very narrow portrait mobile adjustments (<= 420px) */
 @media (max-width: 420px) {
   .brand-sub {
@@ -2378,7 +2423,7 @@ button {
     border-radius: 999px;
   }
 
-  .mobile-bottom-nav {
+  .mobile-top-nav {
     display: none;
   }
 

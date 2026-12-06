@@ -200,12 +200,30 @@ export function getBrowserNotificationPermission() {
   return window.Notification.permission; // 'default' | 'granted' | 'denied'
 }
 
+export function getMobileNotificationContext() {
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') {
+    return { isIos: false, isInAppBrowser: false, isStandalone: false };
+  }
+  const ua = navigator.userAgent || '';
+  const isIos = /iPhone|iPad|iPod/i.test(ua);
+  const isInAppBrowser = /KAKAOTALK|NAVER|Line\/|Instagram|FBAN|FBAV|wv\)/i.test(ua);
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true;
+  return { isIos, isInAppBrowser, isStandalone };
+}
+
 export async function requestBrowserNotificationPermission() {
   if (typeof window === 'undefined' || !('Notification' in window)) {
     return 'unsupported';
   }
   try {
-    return await window.Notification.requestPermission();
+    if (window.Notification.requestPermission.length > 0) {
+      return await new Promise((resolve) => {
+        window.Notification.requestPermission((perm) => resolve(perm || getBrowserNotificationPermission()));
+      });
+    }
+    const res = await window.Notification.requestPermission();
+    return res || getBrowserNotificationPermission();
   } catch {
     return getBrowserNotificationPermission();
   }
