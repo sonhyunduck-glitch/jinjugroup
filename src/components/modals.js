@@ -631,7 +631,7 @@ export function renderTaskDetailModal(state) {
               }
             </div>
             <form id="comment-form" data-id="${escapeHtml(task.id)}" class="comment-form" autocomplete="off">
-              <input type="text" id="comment-input" autocomplete="off" placeholder="${escapeHtml(`${profile.role || ''} ${profile.name || ''}`.trim() || '작성자')}님으로 전달사항 남기기..." required />
+              <textarea id="comment-input" rows="2" enterkeyhint="enter" autocomplete="off" placeholder="${escapeHtml(`${profile.role || ''} ${profile.name || ''}`.trim() || '작성자')}님으로 전달사항 남기기 (Enter로 줄바꿈, 등록 버튼으로 저장)..." required></textarea>
               <button type="submit" class="btn-primary btn-sm">등록</button>
             </form>
           </section>

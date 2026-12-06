@@ -1840,19 +1840,29 @@ button {
 .comment-item p {
   margin: 0;
   font-size: 0.88rem;
+  line-height: 1.48;
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .comment-form {
   display: flex;
+  align-items: flex-end;
   gap: 6px;
 }
 
-.comment-form input {
+.comment-form input,
+.comment-form textarea {
   flex: 1;
   border: 1px solid var(--border-strong);
   border-radius: 9px;
   padding: 8px 10px;
-  min-height: 40px;
+  min-height: 54px;
+  font-family: inherit;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  resize: vertical;
 }
 
 /* Settings & Free Storage Guide */
