@@ -22,7 +22,6 @@ import {
   canActorConfirmVerifier,
   canActorEditTask,
   canActorMatchPerson,
-  canActorViewAllDepartments,
   filterTasks,
   filterTasksForActor,
   getApprovalSummary,
@@ -30,7 +29,6 @@ import {
   getTaskTypes,
   getVerificationSummary,
   normalizeDepartments,
-  resolveActorDepartment,
   summarizeTasks,
 } from '../utils/taskLogic.js';
 
@@ -311,13 +309,9 @@ export function renderTaskCard(task, { showDate = false, session = null } = {}) 
 export function renderFilterBar(
   filters,
   taskTypes = TASK_TYPES,
-  { departments = [], canViewAll = true, actorDept = '' } = {}
+  { departments = [] } = {}
 ) {
-  const deptChoices = canViewAll
-    ? [COMMON_DEPARTMENT, ...departments]
-    : actorDept
-      ? [COMMON_DEPARTMENT, actorDept]
-      : [COMMON_DEPARTMENT];
+  const deptChoices = [COMMON_DEPARTMENT, ...departments];
   return `
     <div class="filter-bar">
       <div class="search-box">
@@ -360,8 +354,6 @@ export function renderFilterBar(
 function renderScopedFilterBar(state) {
   return renderFilterBar(state.filters, getTaskTypes(state.data), {
     departments: normalizeDepartments(state.data),
-    canViewAll: canActorViewAllDepartments(state.session, state.data),
-    actorDept: resolveActorDepartment(state.session, state.data),
   });
 }
 

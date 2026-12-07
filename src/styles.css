@@ -1428,6 +1428,7 @@ button {
 .modal-tabs {
   display: flex;
   flex-wrap: nowrap;
+  flex-shrink: 0;
   overflow-x: auto;
   border-bottom: 1px solid var(--border);
   background: var(--surface-alt);
@@ -1440,11 +1441,16 @@ button {
 
 .modal-tabs button {
   flex: 1 0 auto;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
-  padding: 10px 8px;
-  font-size: 0.8rem;
+  padding: 10px 12px;
+  font-size: 0.84rem;
   font-weight: 600;
+  line-height: 1.25;
   white-space: nowrap;
   color: var(--text-sub);
   border-bottom: 2px solid transparent;
@@ -1460,6 +1466,7 @@ button {
   padding: 14px 16px;
   overflow-y: auto;
   flex: 1;
+  min-height: 0;
 }
 
 .modal-footer {

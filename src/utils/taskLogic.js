@@ -1318,12 +1318,6 @@ export function canActorViewTask(task, actor, data) {
   if (!task || !actor) return false;
   if (canActorViewAllDepartments(actor, data)) return true;
 
-  const taskDept = String(task.department || '').trim();
-  if (!taskDept || taskDept === COMMON_DEPARTMENT) return true;
-
-  const actorDept = resolveActorDepartment(actor, data);
-  if (actorDept && taskDept === actorDept) return true;
-
   if (isTaskAuthor(task, actor)) return true;
   if (normalizeAssignees(task).some((a) => canActorMatchPerson(a, actor))) return true;
   if (normalizeVerifiers(task).some((v) => canActorMatchPerson(v, actor))) return true;

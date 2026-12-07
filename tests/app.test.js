@@ -919,14 +919,16 @@ test('department management CRUD syncs roster, accounts, and tasks', () => {
   assert.equal(deleted.tasks.find((t) => t.id === 't_fac').department, '공통');
 });
 
-test('department visibility scopes lower departments while executives and admin see all', () => {
+test('department visibility scopes non-executives to checked verifiers/assignees/approvers while executives and admin see all', () => {
   const data = {
     departments: [...DEFAULT_DEPARTMENTS],
     staffRoster: [
       { role: '대표이사', name: '김대표', department: '대표이사' },
       { role: '관리이사', name: '박이사', department: '관리이사' },
       { role: '과장', name: '이사무', department: '사무실' },
+      { role: '대리', name: '한사무', department: '사무실' },
       { role: '조리사', name: '최조리', department: '조리부' },
+      { role: '조리원', name: '강조리', department: '조리부' },
     ],
     accounts: [],
   };
@@ -934,58 +936,87 @@ test('department visibility scopes lower departments while executives and admin 
   const adminActor = { accountId: 'acc_admin', role: '관리자', name: '관리자', isAdmin: true };
   const ceoActor = { accountId: 'acc_ceo', role: '대표이사', name: '김대표', department: '대표이사', isAdmin: false };
   const dirActor = { accountId: 'acc_dir', role: '관리이사', name: '박이사', department: '관리이사', isAdmin: false };
-  const officeActor = { accountId: 'acc_office', role: '과장', name: '이사무', department: '사무실', isAdmin: false };
+  const officeCheckedActor = { accountId: 'acc_office', role: '과장', name: '이사무', department: '사무실', isAdmin: false };
+  const officeUncheckedActor = { accountId: 'acc_office2', role: '대리', name: '한사무', department: '사무실', isAdmin: false };
   const kitchenActor = { accountId: 'acc_kitchen', role: '조리사', name: '최조리', department: '조리부', isAdmin: false };
+  const kitchenUncheckedActor = { accountId: 'acc_kitchen2', role: '조리원', name: '강조리', department: '조리부', isAdmin: false };
 
   assert.equal(canActorViewAllDepartments(adminActor, data), true);
   assert.equal(canActorViewAllDepartments(ceoActor, data), true);
   assert.equal(canActorViewAllDepartments(dirActor, data), true);
-  assert.equal(canActorViewAllDepartments(officeActor, data), false);
+  assert.equal(canActorViewAllDepartments(officeCheckedActor, data), false);
   assert.equal(canActorViewAllDepartments(kitchenActor, data), false);
 
   const tasks = [
-    { id: 't_common', title: '전체 공지', department: '공통', author: { role: '관리이사', name: '박이사' } },
-    { id: 't_office', title: '사무실 정산', department: '사무실', author: { role: '과장', name: '이사무' } },
-    { id: 't_kitchen', title: '주방 식자재 발주', department: '조리부', author: { role: '조리사', name: '최조리' } },
     {
-      id: 't_kitchen_involving_office',
-      title: '조리부·사무실 협업',
+      id: 't_common_for_office',
+      title: '전체 공지(확인자 지정)',
+      department: '공통',
+      author: { role: '관리이사', name: '박이사' },
+      verifiers: [{ role: '과장', name: '이사무', confirmed: false }],
+    },
+    {
+      id: 't_office',
+      title: '사무실 정산',
+      department: '사무실',
+      author: { role: '과장', name: '이사무' },
+    },
+    {
+      id: 't_kitchen',
+      title: '주방 식자재 발주',
       department: '조리부',
       author: { role: '조리사', name: '최조리' },
-      assignees: [{ role: '과장', name: '이사무', confirmed: false }],
+    },
+    {
+      id: 't_kitchen_checked_office',
+      title: '주방→사무실 확인 요청',
+      department: '조리부',
+      author: { role: '조리사', name: '최조리' },
+      verifiers: [{ role: '과장', name: '이사무', confirmed: false }],
     },
   ];
 
+  // Admin, CEO, Director see all tasks regardless of verifier checkmarks
   assert.equal(filterTasksForActor(tasks, adminActor, data).length, 4);
   assert.equal(filterTasksForActor(tasks, ceoActor, data).length, 4);
   assert.equal(filterTasksForActor(tasks, dirActor, data).length, 4);
 
-  const officeVisibleIds = filterTasksForActor(tasks, officeActor, data).map((t) => t.id);
-  assert.deepEqual(officeVisibleIds, ['t_common', 't_office', 't_kitchen_involving_office']);
+  // Checked office employee sees tasks she authored or is checked on (including cross-dept kitchen task)
+  const officeCheckedIds = filterTasksForActor(tasks, officeCheckedActor, data).map((t) => t.id);
+  assert.deepEqual(officeCheckedIds, ['t_common_for_office', 't_office', 't_kitchen_checked_office']);
 
-  const kitchenVisibleIds = filterTasksForActor(tasks, kitchenActor, data).map((t) => t.id);
-  assert.deepEqual(kitchenVisibleIds, ['t_common', 't_kitchen', 't_kitchen_involving_office']);
+  // Unchecked office employee sees NONE (even same-dept or 공통)
+  assert.deepEqual(filterTasksForActor(tasks, officeUncheckedActor, data), []);
+
+  // Kitchen author sees her own tasks; unchecked kitchen coworker sees NONE
+  const kitchenIds = filterTasksForActor(tasks, kitchenActor, data).map((t) => t.id);
+  assert.deepEqual(kitchenIds, ['t_kitchen', 't_kitchen_checked_office']);
+  assert.deepEqual(filterTasksForActor(tasks, kitchenUncheckedActor, data), []);
 
   // Filter by explicit department
   const onlyKitchen = filterTasks(tasks, { department: '조리부' });
-  assert.deepEqual(onlyKitchen.map((t) => t.id), ['t_kitchen', 't_kitchen_involving_office']);
-  assert.equal(canActorViewTask(tasks[2], officeActor, data), false);
+  assert.deepEqual(onlyKitchen.map((t) => t.id), ['t_kitchen', 't_kitchen_checked_office']);
+  assert.equal(canActorViewTask(tasks[2], officeCheckedActor, data), false);
 });
 
-test('diffTasksForNotifications and urgent create push respect department scope', () => {
+test('diffTasksForNotifications and urgent create push respect checked verifiers and executives', () => {
   const data = {
     departments: [...DEFAULT_DEPARTMENTS],
     staffRoster: [
       { role: '대표이사', name: '김대표', department: '대표이사' },
       { role: '관리이사', name: '박이사', department: '관리이사' },
       { role: '과장', name: '이사무', department: '사무실' },
+      { role: '대리', name: '한사무', department: '사무실' },
       { role: '조리사', name: '최조리', department: '조리부' },
+      { role: '조리원', name: '강조리', department: '조리부' },
     ],
     accounts: [],
   };
 
-  const officeSession = { role: '과장', name: '이사무', department: '사무실', isAdmin: false };
-  const kitchenSession = { role: '조리사', name: '최조리', department: '조리부', isAdmin: false };
+  const officeCheckedSession = { role: '과장', name: '이사무', department: '사무실', isAdmin: false };
+  const officeUncheckedSession = { role: '대리', name: '한사무', department: '사무실', isAdmin: false };
+  const kitchenCheckedSession = { role: '조리사', name: '최조리', department: '조리부', isAdmin: false };
+  const kitchenUncheckedSession = { role: '조리원', name: '강조리', department: '조리부', isAdmin: false };
   const dirSession = { role: '관리이사', name: '박이사', department: '관리이사', isAdmin: false };
 
   const urgentKitchenTask = {
@@ -996,15 +1027,20 @@ test('diffTasksForNotifications and urgent create push respect department scope'
     type: '지시',
     author: { role: '관리이사', name: '박이사' },
     assignees: [{ role: '조리사', name: '최조리', confirmed: false }],
+    verifiers: [{ role: '과장', name: '이사무', confirmed: false }],
     approvalLine: [],
   };
 
-  assert.equal(diffTasksForNotifications([], [urgentKitchenTask], officeSession, data).length, 0);
-  assert.equal(diffTasksForNotifications([], [urgentKitchenTask], kitchenSession, data).length, 1);
+  assert.equal(diffTasksForNotifications([], [urgentKitchenTask], officeCheckedSession, data).length, 1);
+  assert.equal(diffTasksForNotifications([], [urgentKitchenTask], officeUncheckedSession, data).length, 0);
+  assert.equal(diffTasksForNotifications([], [urgentKitchenTask], kitchenCheckedSession, data).length, 1);
+  assert.equal(diffTasksForNotifications([], [urgentKitchenTask], kitchenUncheckedSession, data).length, 0);
 
   const urgentPush = buildPushEventForTaskAction('create', urgentKitchenTask, dirSession, { data });
   const targetNames = urgentPush.targetPeople.map((p) => p.name);
   assert.ok(targetNames.includes('김대표'));
   assert.ok(targetNames.includes('최조리'));
-  assert.ok(!targetNames.includes('이사무'));
+  assert.ok(targetNames.includes('이사무'));
+  assert.ok(!targetNames.includes('한사무'));
+  assert.ok(!targetNames.includes('강조리'));
 });
