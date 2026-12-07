@@ -20,9 +20,22 @@ export const DEFAULT_ROLES = [
 
 export const ROLES = DEFAULT_ROLES;
 
-export const DEFAULT_DEPARTMENTS = ['대표이사', '관리이사', '사무실', '조리부'];
-export const COMMON_DEPARTMENT = '공통';
+export const DEFAULT_DEPARTMENTS = ['사무실', '조리부'];
+export const COMMON_DEPARTMENT = '진주장례식장';
 export const EXECUTIVE_DEPARTMENTS = ['대표이사', '관리이사'];
+const RESERVED_DEPARTMENT_NAMES = new Set([
+  COMMON_DEPARTMENT,
+  '공통',
+  '전체',
+  ...EXECUTIVE_DEPARTMENTS,
+]);
+
+export function normalizeTaskDepartment(rawDept) {
+  const clean = String(rawDept || '').trim();
+  if (!clean || clean === '공통' || clean === COMMON_DEPARTMENT) return COMMON_DEPARTMENT;
+  if (EXECUTIVE_DEPARTMENTS.includes(clean)) return COMMON_DEPARTMENT;
+  return clean;
+}
 
 export const CATEGORIES = [
   '빈소·의전',
@@ -742,8 +755,9 @@ export function filterTasks(tasks, filters = {}) {
       if (status !== '전체' && t.status !== status) return false;
       if (category !== '전체' && t.category !== category) return false;
       if (department !== '전체') {
-        const taskDept = String(t.department || '').trim() || COMMON_DEPARTMENT;
-        if (taskDept !== department) return false;
+        if (normalizeTaskDepartment(t.department) !== normalizeTaskDepartment(department)) {
+          return false;
+        }
       }
 
       if (approvalFilter !== '전체') {
@@ -766,7 +780,7 @@ export function filterTasks(tasks, filters = {}) {
           t.title,
           t.content,
           t.location,
-          t.department || COMMON_DEPARTMENT,
+          normalizeTaskDepartment(t.department),
           t.category,
           t.type,
           t.author?.role,
@@ -929,7 +943,7 @@ export function formatShareText(task) {
   const lines = [
     `[진주장례식장 ${task.type || '업무공유'}] ${task.title}`,
     `• 일자: ${task.date}${task.location ? ` / 장소: ${task.location}` : ''}`,
-    `• 부서: ${task.department || COMMON_DEPARTMENT} | 분야: ${task.category} | 중요도: ${task.priority} | 상태: ${task.status}`,
+    `• 부서: ${normalizeTaskDepartment(task.department)} | 분야: ${task.category} | 중요도: ${task.priority} | 상태: ${task.status}`,
     `• 작성자: ${authorText} | 담당자: ${assigneeText} | 확인자: ${verifierText}`,
   ];
 
@@ -1175,25 +1189,25 @@ export function normalizeDepartments(data) {
   const set = new Set();
   for (const d of base) {
     const clean = String(d || '').trim();
-    if (clean && clean !== COMMON_DEPARTMENT && clean !== '전체') {
+    if (clean && !RESERVED_DEPARTMENT_NAMES.has(clean)) {
       set.add(clean);
     }
   }
   for (const s of data?.staffRoster || []) {
     const clean = String(s?.department || '').trim();
-    if (clean && clean !== COMMON_DEPARTMENT && clean !== '전체') set.add(clean);
+    if (clean && !RESERVED_DEPARTMENT_NAMES.has(clean)) set.add(clean);
   }
   for (const a of data?.accounts || []) {
     const clean = String(a?.department || '').trim();
-    if (clean && clean !== COMMON_DEPARTMENT && clean !== '전체') set.add(clean);
+    if (clean && !RESERVED_DEPARTMENT_NAMES.has(clean)) set.add(clean);
   }
-  return Array.from(set);
+  return set.size > 0 ? Array.from(set) : [...DEFAULT_DEPARTMENTS];
 }
 
 export function addDepartment(data, newDept) {
   const clean = String(newDept || '').trim();
   if (!clean) throw new Error('부서명을 입력해 주세요.');
-  if (clean === COMMON_DEPARTMENT || clean === '전체') {
+  if (RESERVED_DEPARTMENT_NAMES.has(clean)) {
     throw new Error(`'${clean}'은(는) 기본 예약 이름이므로 추가할 수 없습니다.`);
   }
   const current = normalizeDepartments(data);
@@ -1212,7 +1226,7 @@ export function renameDepartment(data, oldDept, newDept, { updateExistingTasks =
   if (!oldClean || !newClean) {
     throw new Error('변경할 부서명을 입력해 주세요.');
   }
-  if (newClean === COMMON_DEPARTMENT || newClean === '전체') {
+  if (RESERVED_DEPARTMENT_NAMES.has(newClean)) {
     throw new Error(`'${newClean}'은(는) 부서명으로 사용할 수 없습니다.`);
   }
   const current = normalizeDepartments(data);

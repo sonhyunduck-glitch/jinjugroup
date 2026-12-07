@@ -27,6 +27,7 @@ import {
   normalizeDepartments,
   normalizePeopleList,
   normalizeRoles,
+  normalizeTaskDepartment,
   normalizeTaskTypeConfigs,
 } from '../utils/taskLogic.js';
 import { renderAssigneeStatusChips } from './views.js';
@@ -84,24 +85,23 @@ function renderDepartmentOptions(
   { includeCommon = false, includeUnset = false } = {}
 ) {
   const depts = [...(deptList || [])];
-  if (
-    selectedDept &&
-    selectedDept !== COMMON_DEPARTMENT &&
-    !depts.includes(selectedDept)
-  ) {
-    depts.unshift(selectedDept);
-  }
+  const cleanRaw = String(selectedDept || '').trim();
+  const normalizedSelected = includeCommon
+    ? normalizeTaskDepartment(cleanRaw)
+    : depts.includes(cleanRaw)
+      ? cleanRaw
+      : '';
   const opts = [];
   if (includeCommon) {
-    const isCommon = !selectedDept || selectedDept === COMMON_DEPARTMENT;
+    const isCommon = normalizedSelected === COMMON_DEPARTMENT;
     opts.push(
-      `<option value="${escapeHtml(COMMON_DEPARTMENT)}" ${isCommon ? 'selected' : ''}>공통</option>`
+      `<option value="${escapeHtml(COMMON_DEPARTMENT)}" ${isCommon ? 'selected' : ''}>${escapeHtml(COMMON_DEPARTMENT)}</option>`
     );
   } else if (includeUnset) {
-    opts.push(`<option value="" ${!selectedDept ? 'selected' : ''}>부서 미지정</option>`);
+    opts.push(`<option value="" ${!normalizedSelected ? 'selected' : ''}>부서 미지정</option>`);
   }
   for (const d of depts) {
-    opts.push(`<option value="${escapeHtml(d)}" ${d === selectedDept ? 'selected' : ''}>${escapeHtml(d)}</option>`);
+    opts.push(`<option value="${escapeHtml(d)}" ${d === normalizedSelected ? 'selected' : ''}>${escapeHtml(d)}</option>`);
   }
   return opts.join('');
 }
@@ -144,9 +144,26 @@ function renderStepStaffOptions(step, roster, rolesList = []) {
   return opts.join('');
 }
 
-export function renderPeopleButtonPicker({ fieldKey, title, selectedList, roster, roles, departments }) {
+export function renderPeopleButtonPicker({
+  fieldKey,
+  title,
+  selectedList,
+  roster,
+  roles,
+  departments,
+  selectedDepartment = COMMON_DEPARTMENT,
+}) {
   const selected = normalizePeopleList(selectedList);
   const isSelected = (role, name) => selected.some((p) => p.role === role && p.name === name);
+  const activeDept = normalizeTaskDepartment(selectedDepartment);
+  const isAllDept = activeDept === COMMON_DEPARTMENT;
+  const visibleRoster = isAllDept
+    ? roster || []
+    : (roster || []).filter((s) => String(s?.department || '').trim() === activeDept);
+  const otherRoster = isAllDept
+    ? []
+    : (roster || []).filter((s) => String(s?.department || '').trim() !== activeDept);
+
   const deptCounts = new Map();
   for (const s of roster || []) {
     const d = String(s?.department || '').trim();
@@ -154,10 +171,15 @@ export function renderPeopleButtonPicker({ fieldKey, title, selectedList, roster
       deptCounts.set(d, (deptCounts.get(d) || 0) + 1);
     }
   }
-  const deptButtons = (Array.isArray(departments) && departments.length > 0
+  const allDeptButtons = (Array.isArray(departments) && departments.length > 0
     ? departments
     : Array.from(deptCounts.keys())
   ).filter((d) => deptCounts.has(d));
+  const deptButtons = isAllDept
+    ? allDeptButtons
+    : deptCounts.has(activeDept)
+      ? [activeDept]
+      : [];
 
   return `
     <div id="picker-wrap-${escapeHtml(fieldKey)}" class="person-input-group">
@@ -211,8 +233,8 @@ export function renderPeopleButtonPicker({ fieldKey, title, selectedList, roster
 
       <div class="staff-btn-grid">
         ${
-          (roster || []).length > 0
-            ? roster
+          visibleRoster.length > 0
+            ? visibleRoster
                 .map((s) => {
                   const active = isSelected(s.role, s.name);
                   return `
@@ -231,12 +253,45 @@ export function renderPeopleButtonPicker({ fieldKey, title, selectedList, roster
                   `;
                 })
                 .join('')
-            : '<span class="muted">직원 명부에 등록된 직원이 없습니다.</span>'
+            : `<span class="muted">${
+                isAllDept
+                  ? '직원 명부에 등록된 직원이 없습니다.'
+                  : `${escapeHtml(activeDept)} 소속으로 등록된 직원이 없습니다.`
+              }</span>`
         }
       </div>
 
       <details class="manual-person-details">
-        <summary>명부 외 인원 직접 추가</summary>
+        <summary>${
+          otherRoster.length > 0
+            ? `타 부서 인원 (${otherRoster.length}명) · 명부 외 직접 추가`
+            : '명부 외 인원 직접 추가'
+        }</summary>
+        ${
+          otherRoster.length > 0
+            ? `<div class="staff-btn-grid" style="margin-top:8px;">
+                ${otherRoster
+                  .map((s) => {
+                    const active = isSelected(s.role, s.name);
+                    return `
+                      <button
+                        type="button"
+                        class="staff-pick-btn ${active ? 'is-active' : ''}"
+                        data-action="toggle-draft-person"
+                        data-target="${escapeHtml(fieldKey)}"
+                        data-role="${escapeHtml(s.role)}"
+                        data-name="${escapeHtml(s.name)}"
+                      >
+                        <span>${active ? '✓' : '+'}</span>
+                        <span>${escapeHtml(s.role)} ${escapeHtml(s.name)}</span>
+                        ${s.department ? `<em class="staff-dept-tag">${escapeHtml(s.department)}</em>` : ''}
+                      </button>
+                    `;
+                  })
+                  .join('')}
+              </div>`
+            : ''
+        }
         <div class="manual-person-row">
           <select id="manual-${escapeHtml(fieldKey)}-role" aria-label="직책">
             ${renderRoleOptions(roles[0] || '', roles)}
@@ -305,10 +360,10 @@ export function renderTaskFormModal(state) {
           <div class="form-row-2">
             <label class="form-field">
               <span>부서 카테고리</span>
-              <select name="department">
+              <select name="department" id="form-task-department">
                 ${renderDepartmentOptions(draft.department || COMMON_DEPARTMENT, departments, { includeCommon: true })}
               </select>
-              <small class="muted">공통은 전체 공유 · 특정 부서는 해당 부서와 대표이사·관리이사에게만 표시</small>
+              <small class="muted">진주장례식장은 전체 부서 인원 선택 · 각 부서 선택 시 해당 부서원만 표시</small>
             </label>
             <label class="form-field">
               <span>업무 분야</span>
@@ -371,6 +426,7 @@ export function renderTaskFormModal(state) {
               roster,
               roles,
               departments,
+              selectedDepartment: draft.department || COMMON_DEPARTMENT,
             })}
 
             ${renderPeopleButtonPicker({
@@ -380,6 +436,7 @@ export function renderTaskFormModal(state) {
               roster,
               roles,
               departments,
+              selectedDepartment: draft.department || COMMON_DEPARTMENT,
             })}
           </div>
 
@@ -525,7 +582,7 @@ export function renderTaskDetailModal(state) {
         <div class="modal-header">
           <div class="detail-head-badges">
             <span class="badge">${escapeHtml(task.type)}</span>
-            <span class="badge badge-dept">${escapeHtml(task.department || COMMON_DEPARTMENT)}</span>
+            <span class="badge badge-dept">${escapeHtml(normalizeTaskDepartment(task.department))}</span>
             <span class="badge badge-category">${escapeHtml(task.category)}</span>
             <span class="badge">${escapeHtml(task.priority)}</span>
           </div>
@@ -1060,9 +1117,15 @@ export function renderSettingsModal(state) {
               : tab === 'staff' && isAdmin
                 ? `
               <section class="settings-card">
-                <h3>부서 카테고리 관리 (${departments.length}개)</h3>
-                <p class="muted">대표이사·관리이사는 전체 부서를 볼 수 있고, 사무실·조리부 등 하위 부서는 소속 부서 및 공통 업무만 열람합니다.</p>
+                <h3>부서 카테고리 관리 (${1 + departments.length}개)</h3>
+                <p class="muted">진주장례식장(전체 인원 선택) · ${escapeHtml(departments.join(' · '))}로 구분되며, 대표이사·관리이사·관리자는 전체를, 일반 직원은 확인자·담당자로 지정된 업무만 열람합니다.</p>
                 <div class="manage-list">
+                  <div class="manage-row">
+                    <span class="manage-role-name">${escapeHtml(COMMON_DEPARTMENT)} <span class="badge badge-dept">전체 부서</span></span>
+                    <div class="manage-row-actions">
+                      <span class="muted">기본 카테고리</span>
+                    </div>
+                  </div>
                   ${departments
                     .map((d) => {
                       const isEditing = state.editingDepartment === d;
