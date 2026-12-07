@@ -73,6 +73,7 @@ import {
   updateAccount,
 } from '../src/utils/auth.js';
 import { renderPeopleButtonPicker } from '../src/components/modals.js';
+import { renderTaskCard } from '../src/components/views.js';
 import { createAppServer } from '../server.js';
 
 test('date helpers compute valid ISO dates and 7-column calendar matrices', () => {
@@ -656,6 +657,20 @@ test('only task author can edit, and only author or admin account can delete', (
   assert.equal(canActorDeleteTask(legacyAdminTask, adminSession), true);
   assert.equal(canActorEditTask(legacyAdminTask, otherStaffSession), false);
   assert.equal(canActorDeleteTask(legacyAdminTask, otherStaffSession), false);
+
+  // Task card renders delete button directly for author and admin, not other non-admin users
+  const cardInput = {
+    ...staffTask,
+    date: '2026-12-07',
+    title: '테스트 업무',
+    type: '업무공유',
+    category: '빈소·의전',
+    priority: '보통',
+    status: '대기',
+  };
+  assert.ok(renderTaskCard(cardInput, { session: authorSession }).includes('data-action="delete-task"'));
+  assert.ok(renderTaskCard(cardInput, { session: adminSession }).includes('data-action="delete-task"'));
+  assert.ok(!renderTaskCard(cardInput, { session: otherStaffSession }).includes('data-action="delete-task"'));
 });
 
 test('buildPushEventForTaskAction targets exact recipients and broadcasts urgent tasks', () => {
@@ -970,6 +985,20 @@ test('renderPeopleButtonPicker shows all departments for 진주장례식장 and 
   assert.ok(mainGridKitchen.includes('김숙자'));
   assert.ok(!mainGridKitchen.includes('김봉준'));
   assert.ok(!mainGridKitchen.includes('손현덕'));
+
+  // Author is excluded from assignees picker buttons, bulk counts, and selected chips
+  const assigneeWithoutAuthor = renderPeopleButtonPicker({
+    ...opts,
+    fieldKey: 'assignees',
+    title: '담당자 (수행자)',
+    selectedList: [{ role: '부장', name: '손현덕' }, { role: '상무', name: '김봉준' }],
+    selectedDepartment: '사무실',
+    excludePerson: { role: '부장', name: '손현덕' },
+  });
+  const mainAssignee = assigneeWithoutAuthor.split('<details')[0];
+  assert.ok(!mainAssignee.includes('손현덕'));
+  assert.ok(mainAssignee.includes('김봉준'));
+  assert.ok(mainAssignee.includes('+ 사무실 (1명)'));
 });
 
 test('department visibility scopes non-executives to checked verifiers/assignees/approvers while executives and admin see all', () => {
