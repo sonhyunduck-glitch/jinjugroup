@@ -70,7 +70,9 @@ import {
 } from './utils/notifications.js';
 import { createInitialData } from './utils/seed.js';
 import {
+  COMMON_DEPARTMENT,
   TASK_STATUSES,
+  addDepartment,
   addRole,
   addTaskTypeConfig,
   applyApprovalAction,
@@ -79,7 +81,10 @@ import {
   canActorDeleteComment,
   canActorDeleteTask,
   canActorEditTask,
+  canActorViewAllDepartments,
+  canActorViewTask,
   createId,
+  deleteDepartment,
   deleteRole,
   deleteTaskTypeConfig,
   findStaffNameForRole,
@@ -89,11 +94,14 @@ import {
   getTaskTypeConfig,
   getVerificationSummary,
   normalizeAssignees,
+  normalizeDepartments,
   normalizePeopleList,
   normalizeRoles,
   normalizeTaskTypeConfigs,
   normalizeVerifiers,
+  renameDepartment,
   renameRole,
+  resolveActorDepartment,
   resubmitApprovalLine,
   sortApprovalStepsByRole,
   summarizePeopleList,
@@ -117,6 +125,7 @@ const state = {
   selectedMonth: initialDt.getMonth() + 1,
   filters: {
     search: '',
+    department: '전체',
     type: '전체',
     category: '전체',
     status: '전체',
@@ -150,6 +159,7 @@ const state = {
     signature: '',
   },
   editingRole: null,
+  editingDepartment: null,
   editingStaffId: null,
   editingAccountId: null,
   pwaInstallPrompt: null,
@@ -216,6 +226,7 @@ function updateSyncPill() {
 
 function countPendingApprovals() {
   return (state.data.tasks || []).filter((t) => {
+    if (state.session && !canActorViewTask(t, state.session, state.data)) return false;
     const s = getApprovalSummary(t);
     return s.enabled && (s.overallStatus === '결재대기' || s.overallStatus === '결재진행중');
   }).length;
@@ -268,10 +279,11 @@ async function pollRemoteUpdates() {
     }
     const prevTasks = state.data.tasks || [];
     const nextTasks = remote.tasks || [];
-    const newNotifs = diffTasksForNotifications(prevTasks, nextTasks, state.session);
+    const newNotifs = diffTasksForNotifications(prevTasks, nextTasks, state.session, remote);
 
     state.data = ensureDefaultAccounts(remote);
     state.data.roles = normalizeRoles(state.data);
+    state.data.departments = normalizeDepartments(state.data);
     state.data.taskTypeConfigs = normalizeTaskTypeConfigs(state.data);
 
     // 현재 로그인 계정이 변경/중지되었는지 확인
@@ -285,6 +297,7 @@ async function pollRemoteUpdates() {
       showToast('계정 상태가 변경되어 로그아웃되었습니다.', 'error');
       return;
     }
+    state.session = { ...state.session, department: matched.department || '' };
 
     if (newNotifs.length > 0) {
       pushNotifications(newNotifs);
@@ -390,6 +403,7 @@ function dispatchRemotePush(actionKind, task, extra = {}) {
     state.session || state.currentProfile,
     {
       ...extra,
+      data: state.data,
       senderEndpoint: state.pushEndpoint,
     }
   );
@@ -623,11 +637,17 @@ function makeEmptyDraft({ date, type = '업무공유' } = {}) {
   const useApprovalLine = typeConfig.approvalPolicy === 'required';
   const roles = normalizeRoles(state.data);
   const defaultRole = roles[0] || '담당자';
+  const actorDept = resolveActorDepartment(state.session, state.data);
+  const defaultDepartment =
+    actorDept && !canActorViewAllDepartments(state.session, state.data)
+      ? actorDept
+      : COMMON_DEPARTMENT;
   return {
     id: null,
     date: date || state.selectedDate,
     title: '',
     type,
+    department: defaultDepartment,
     category: '빈소·의전',
     priority: type === '지시사항' ? '높음' : '보통',
     status: '대기',
@@ -661,6 +681,7 @@ function syncDraftFromFormElement() {
   const fd = new FormData(form);
   state.formDraft.date = String(fd.get('date') || state.selectedDate);
   state.formDraft.type = String(fd.get('type') || '업무공유');
+  state.formDraft.department = String(fd.get('department') || COMMON_DEPARTMENT);
   state.formDraft.category = String(fd.get('category') || '빈소·의전');
   state.formDraft.priority = String(fd.get('priority') || '보통');
   state.formDraft.status = String(fd.get('status') || '대기');
@@ -936,6 +957,35 @@ function handleClick(e) {
       break;
     }
 
+    case 'add-dept-draft-people': {
+      syncDraftFromFormElement();
+      if (!state.formDraft) return;
+      const key = target.dataset.target;
+      const dept = String(target.dataset.dept || '').trim();
+      if ((key !== 'assignees' && key !== 'verifiers') || !dept) return;
+      const members = (state.data.staffRoster || []).filter((s) => s.department === dept);
+      if (members.length === 0) return;
+      const cur = normalizePeopleList(state.formDraft[key]);
+      const allSelected = members.every((m) =>
+        cur.some((p) => p.role === m.role && p.name === m.name)
+      );
+      if (allSelected) {
+        state.formDraft[key] = cur.filter(
+          (p) => !members.some((m) => m.role === p.role && m.name === p.name)
+        );
+      } else {
+        const merged = [...cur];
+        for (const m of members) {
+          if (!merged.some((p) => p.role === m.role && p.name === m.name)) {
+            merged.push({ role: m.role, name: m.name });
+          }
+        }
+        state.formDraft[key] = merged;
+      }
+      rerenderPeoplePicker(key);
+      break;
+    }
+
     case 'add-manual-draft-person': {
       syncDraftFromFormElement();
       if (!state.formDraft) return;
@@ -953,6 +1003,35 @@ function handleClick(e) {
       const cur = normalizePeopleList(state.formDraft[key]);
       if (!cur.some((p) => p.role === role && p.name === name)) {
         state.formDraft[key] = [...cur, { role, name }];
+      }
+      rerenderPeoplePicker(key);
+      break;
+    }
+
+    case 'add-dept-draft-people': {
+      syncDraftFromFormElement();
+      if (!state.formDraft) return;
+      const key = target.dataset.target;
+      const dept = String(target.dataset.dept || '').trim();
+      if ((key !== 'assignees' && key !== 'verifiers') || !dept) return;
+      const members = (state.data.staffRoster || []).filter((s) => s.department === dept);
+      if (members.length === 0) return;
+      const cur = normalizePeopleList(state.formDraft[key]);
+      const allSelected = members.every((m) =>
+        cur.some((p) => p.role === m.role && p.name === m.name)
+      );
+      if (allSelected) {
+        state.formDraft[key] = cur.filter(
+          (p) => !members.some((m) => m.role === p.role && m.name === p.name)
+        );
+      } else {
+        const merged = [...cur];
+        for (const m of members) {
+          if (!merged.some((p) => p.role === m.role && p.name === m.name)) {
+            merged.push({ role: m.role, name: m.name });
+          }
+        }
+        state.formDraft[key] = merged;
       }
       rerenderPeoplePicker(key);
       break;
@@ -1556,8 +1635,38 @@ function handleClick(e) {
       break;
     }
 
+    case 'start-edit-department': {
+      state.editingDepartment = target.dataset.dept || null;
+      state.editingRole = null;
+      state.editingStaffId = null;
+      render();
+      break;
+    }
+
+    case 'cancel-edit-department': {
+      state.editingDepartment = null;
+      render();
+      break;
+    }
+
+    case 'delete-department': {
+      const targetDept = target.dataset.dept;
+      if (!targetDept) return;
+      if (!window.confirm(`"${targetDept}" 부서를 목록에서 삭제하시겠습니까? (기존 업무 기록은 유지됩니다)`)) return;
+      try {
+        state.data = deleteDepartment(state.data, targetDept);
+        state.editingDepartment = null;
+        render();
+        persistData(`부서 '${targetDept}'이(가) 삭제되었습니다.`);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+      break;
+    }
+
     case 'start-edit-role': {
       state.editingRole = target.dataset.role || null;
+      state.editingDepartment = null;
       state.editingStaffId = null;
       render();
       break;
@@ -1748,6 +1857,11 @@ function handleChange(e) {
     return;
   }
 
+  if (el.id === 'filter-department') {
+    state.filters.department = el.value;
+    render();
+    return;
+  }
   if (el.id === 'filter-type') {
     state.filters.type = el.value;
     render();
@@ -1846,11 +1960,13 @@ function handleChange(e) {
   }
 
   if (el.id === 'account-staff-picker' && el.value) {
-    const [role, name] = el.value.split('|');
+    const [role, name, dept] = el.value.split('|');
     const form = document.getElementById('add-account-form');
     if (form) {
+      const deptSelect = form.querySelector('[name="department"]');
       const roleSelect = form.querySelector('[name="role"]');
       const nameInput = form.querySelector('[name="name"]');
+      if (deptSelect) deptSelect.value = dept || '';
       if (roleSelect) roleSelect.value = role;
       if (nameInput) nameInput.value = name;
     }
@@ -1896,6 +2012,7 @@ function handleChange(e) {
         }
         state.data = ensureDefaultAccounts(parsed);
         state.data.roles = normalizeRoles(state.data);
+        state.data.departments = normalizeDepartments(state.data);
         state.data.taskTypeConfigs = normalizeTaskTypeConfigs(state.data);
         render();
         return persistData('백업 데이터를 성공적으로 불러왔습니다.');
@@ -1939,6 +2056,7 @@ async function handleSubmit(e) {
         username: account.username,
         role: account.role,
         name: account.name,
+        department: account.department || '',
         isAdmin: Boolean(account.isAdmin),
       };
       saveSession(account, { autoLogin });
@@ -1961,10 +2079,19 @@ async function handleSubmit(e) {
     const password = String(fd.get('password') || '');
     const role = String(fd.get('role') || '').trim();
     const name = String(fd.get('name') || '').trim();
+    const department = String(fd.get('department') || '').trim();
     const isAdmin = Boolean(form.querySelector('[name="isAdmin"]')?.checked);
     const syncToRoster = Boolean(form.querySelector('[name="syncToRoster"]')?.checked);
     try {
-      state.data = createAccount(state.data, { username, password, role, name, isAdmin, syncToRoster });
+      state.data = createAccount(state.data, {
+        username,
+        password,
+        role,
+        name,
+        department,
+        isAdmin,
+        syncToRoster,
+      });
       render();
       await persistData(`계정 '${username}' (${role} ${name})이(가) 생성되었습니다.`);
     } catch (err) {
@@ -1981,6 +2108,7 @@ async function handleSubmit(e) {
     const password = String(fd.get('password') || '');
     const role = String(fd.get('role') || '').trim();
     const name = String(fd.get('name') || '').trim();
+    const department = String(fd.get('department') || '').trim();
     const isAdmin = Boolean(form.querySelector('[name="isAdmin"]')?.checked);
     const active = Boolean(form.querySelector('[name="active"]')?.checked);
     try {
@@ -1989,6 +2117,7 @@ async function handleSubmit(e) {
         password,
         role,
         name,
+        department,
         isAdmin,
         active,
       });
@@ -2000,6 +2129,7 @@ async function handleSubmit(e) {
             username: updatedAcc.username,
             role: updatedAcc.role,
             name: updatedAcc.name,
+            department: updatedAcc.department || '',
             isAdmin: Boolean(updatedAcc.isAdmin),
           };
           saveSession(updatedAcc);
@@ -2085,6 +2215,7 @@ async function handleSubmit(e) {
           ...prev,
           date: d.date,
           type: d.type,
+          department: d.department || COMMON_DEPARTMENT,
           category: d.category,
           priority: d.priority,
           status: d.status,
@@ -2119,6 +2250,7 @@ async function handleSubmit(e) {
         id: createId('task'),
         date: d.date,
         type: d.type,
+        department: d.department || COMMON_DEPARTMENT,
         category: d.category,
         priority: d.priority,
         status: d.status,
@@ -2201,6 +2333,40 @@ async function handleSubmit(e) {
     return;
   }
 
+  if (form.id === 'add-department-form') {
+    const fd = new FormData(form);
+    const deptName = String(fd.get('deptName') || '').trim();
+    try {
+      state.data = addDepartment(state.data, deptName);
+      render();
+      await persistData(`부서 '${deptName}'이(가) 추가되었습니다.`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+    return;
+  }
+
+  if (form.id === 'edit-department-form') {
+    const fd = new FormData(form);
+    const oldDept = form.dataset.oldDept;
+    const newDept = String(fd.get('newDept') || '').trim();
+    const updateExisting = Boolean(form.querySelector('[name="updateExisting"]')?.checked);
+    try {
+      state.data = renameDepartment(state.data, oldDept, newDept, { updateExistingTasks: updateExisting });
+      if (state.session && state.session.department === oldDept) {
+        state.session = { ...state.session, department: newDept };
+        const matchedAcc = (state.data.accounts || []).find((a) => a.id === state.session.accountId);
+        if (matchedAcc) saveSession(matchedAcc);
+      }
+      state.editingDepartment = null;
+      render();
+      await persistData(`부서가 '${oldDept}' → '${newDept}'(으)로 수정되었습니다.`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+    return;
+  }
+
   if (form.id === 'add-role-form') {
     const fd = new FormData(form);
     const roleName = String(fd.get('roleName') || '').trim();
@@ -2245,12 +2411,13 @@ async function handleSubmit(e) {
     const prevMember = (state.data.staffRoster || []).find((s) => s.id === staffId);
     const role = String(fd.get('role') || '').trim();
     const name = String(fd.get('name') || '').trim();
+    const department = String(fd.get('department') || '').trim();
     const updateExisting = Boolean(form.querySelector('[name="updateExisting"]')?.checked);
     try {
       state.data = updateStaffMember(
         state.data,
         staffId,
-        { role, name },
+        { role, name, department },
         { updateExistingTasks: updateExisting }
       );
       if (
@@ -2267,7 +2434,7 @@ async function handleSubmit(e) {
         state.session.name === prevMember.name &&
         state.session.role === prevMember.role
       ) {
-        state.session = { ...state.session, role, name };
+        state.session = { ...state.session, role, name, department };
         const matchedAcc = (state.data.accounts || []).find((a) => a.id === state.session.accountId);
         if (matchedAcc) saveSession(matchedAcc);
       }
@@ -2284,10 +2451,14 @@ async function handleSubmit(e) {
     const fd = new FormData(form);
     const role = String(fd.get('role') || '').trim();
     const name = String(fd.get('name') || '').trim();
+    const department = String(fd.get('department') || '').trim();
     if (!name) return;
     const roles = normalizeRoles(state.data);
     state.data.roles = roles.includes(role) ? roles : [...roles, role];
-    state.data.staffRoster = [...(state.data.staffRoster || []), { id: createId('st'), role, name }];
+    state.data.staffRoster = [
+      ...(state.data.staffRoster || []),
+      { id: createId('st'), role, name, department },
+    ];
     render();
     await persistData(`직원 '${role} ${name}'이(가) 명부에 추가되었습니다.`);
     return;
@@ -2438,6 +2609,7 @@ async function bootstrap() {
 
   state.data = ensureDefaultAccounts(await storage.init());
   state.data.roles = normalizeRoles(state.data);
+  state.data.departments = normalizeDepartments(state.data);
   state.data.taskTypeConfigs = normalizeTaskTypeConfigs(state.data);
   state.backendLabel = storage.getBackendLabel();
 
@@ -2452,6 +2624,7 @@ async function bootstrap() {
         username: matched.username,
         role: matched.role,
         name: matched.name,
+        department: matched.department || '',
         isAdmin: Boolean(matched.isAdmin),
       };
       state.currentProfile = { role: matched.role, name: matched.name };

@@ -2,7 +2,15 @@
  * 진주장례식장 앱 알림 (인앱 알림함 + 브라우저/모바일 푸시 알림 + 알림음)
  */
 
-import { createId, getApprovalSummary, getAssigneeSummary, getVerificationSummary } from './taskLogic.js';
+import {
+  COMMON_DEPARTMENT,
+  canActorViewAllDepartments,
+  canActorViewTask,
+  createId,
+  getApprovalSummary,
+  getAssigneeSummary,
+  getVerificationSummary,
+} from './taskLogic.js';
 
 function personMatchesSession(person, session) {
   if (!person || !session) return false;
@@ -37,13 +45,14 @@ export function createNotificationItem({
 /**
  * 원격 데이터 동기화 시 이전 업무 목록과 새 업무 목록을 비교하여 알림 목록 생성
  */
-export function diffTasksForNotifications(prevTasks = [], nextTasks = [], session = null) {
+export function diffTasksForNotifications(prevTasks = [], nextTasks = [], session = null, data = null) {
   const prevMap = new Map((prevTasks || []).map((t) => [t.id, t]));
   const myLabel = getActorLabel(session);
   const items = [];
   const nowIso = new Date().toISOString();
 
   for (const next of nextTasks || []) {
+    if (session && data && !canActorViewTask(next, session, data)) continue;
     const prev = prevMap.get(next.id);
     const isSelfUpdate = Boolean(myLabel && next.updatedBy === myLabel);
 
@@ -744,9 +753,30 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
     const isUrgent = task.priority === '긴급';
     const approval = getApprovalSummary(task);
     const assigneeSummary = getAssigneeSummary(task);
+    const taskDept = String(task.department || '').trim();
+    const isScopedDept = Boolean(taskDept && taskDept !== COMMON_DEPARTMENT);
     const rawTargets = [];
 
-    if (!isUrgent) {
+    if (isUrgent && isScopedDept && extra?.data) {
+      const candidates = [
+        ...(Array.isArray(extra.data.accounts) ? extra.data.accounts.filter((a) => a.active !== false) : []),
+        ...(Array.isArray(extra.data.staffRoster) ? extra.data.staffRoster : []),
+      ];
+      for (const p of candidates) {
+        if (canActorViewAllDepartments(p, extra.data) || String(p?.department || '').trim() === taskDept) {
+          rawTargets.push({ role: p.role, name: p.name });
+        }
+      }
+      if (
+        (approval.overallStatus === '결재대기' || approval.overallStatus === '결재진행중') &&
+        approval.currentStep?.name
+      ) {
+        rawTargets.push({ role: approval.currentStep.role, name: approval.currentStep.name });
+      }
+      assigneeSummary.assignees.forEach((a) => {
+        if (a?.name) rawTargets.push({ role: a.role, name: a.name });
+      });
+    } else if (!isUrgent) {
       if (
         (approval.overallStatus === '결재대기' || approval.overallStatus === '결재진행중') &&
         approval.currentStep?.name
@@ -758,8 +788,9 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
       });
     }
 
-    const targetPeople = isUrgent ? [] : collectTargets(rawTargets);
-    if (!isUrgent && targetPeople.length === 0) return null;
+    const broadcastExceptSender = isUrgent && (!isScopedDept || !extra?.data);
+    const targetPeople = broadcastExceptSender ? [] : collectTargets(rawTargets);
+    if (!broadcastExceptSender && targetPeople.length === 0) return null;
 
     return {
       title: isUrgent ? `긴급 업무: ${titleText}` : `새 업무 등록: ${titleText}`,
@@ -769,7 +800,7 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
       taskId,
       url: baseUrl,
       tag: `task-create-${taskId}`,
-      broadcastExceptSender: isUrgent,
+      broadcastExceptSender,
       targetPeople,
       senderAccountId,
       senderEndpoint,

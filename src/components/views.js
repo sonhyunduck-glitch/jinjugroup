@@ -14,6 +14,7 @@ import { escapeHtml, icon } from '../utils/dom.js';
 import { YEDAM_DASHBOARD_URL } from '../utils/funeralStatus.js';
 import {
   CATEGORIES,
+  COMMON_DEPARTMENT,
   TASK_STATUSES,
   TASK_TYPES,
   buildYearlyBreakdown,
@@ -21,11 +22,15 @@ import {
   canActorConfirmVerifier,
   canActorEditTask,
   canActorMatchPerson,
+  canActorViewAllDepartments,
   filterTasks,
+  filterTasksForActor,
   getApprovalSummary,
   getAssigneeSummary,
   getTaskTypes,
   getVerificationSummary,
+  normalizeDepartments,
+  resolveActorDepartment,
   summarizeTasks,
 } from '../utils/taskLogic.js';
 
@@ -175,6 +180,7 @@ export function renderTaskCard(task, { showDate = false, session = null } = {}) 
       <div class="task-card-top">
         <div class="task-badges">
           <span class="badge ${badgeClassForType(task.type)}">${escapeHtml(task.type)}</span>
+          <span class="badge badge-dept">${escapeHtml(task.department || COMMON_DEPARTMENT)}</span>
           <span class="badge badge-category">${escapeHtml(task.category)}</span>
           <span class="badge ${badgeClassForPriority(task.priority)}">${escapeHtml(task.priority)}</span>
           ${showDate ? `<span class="badge badge-date">${escapeHtml(formatShortDate(task.date))}</span>` : ''}
@@ -302,7 +308,16 @@ export function renderTaskCard(task, { showDate = false, session = null } = {}) 
   `;
 }
 
-export function renderFilterBar(filters, taskTypes = TASK_TYPES) {
+export function renderFilterBar(
+  filters,
+  taskTypes = TASK_TYPES,
+  { departments = [], canViewAll = true, actorDept = '' } = {}
+) {
+  const deptChoices = canViewAll
+    ? [COMMON_DEPARTMENT, ...departments]
+    : actorDept
+      ? [COMMON_DEPARTMENT, actorDept]
+      : [COMMON_DEPARTMENT];
   return `
     <div class="filter-bar">
       <div class="search-box">
@@ -311,11 +326,20 @@ export function renderFilterBar(filters, taskTypes = TASK_TYPES) {
           type="search"
           id="filter-search"
           autocomplete="off"
-          placeholder="제목, 내용, 빈소, 직책·이름, 확인자 검색..."
+          placeholder="제목, 내용, 빈소, 부서, 직책·이름, 확인자 검색..."
           value="${escapeHtml(filters.search)}"
         />
       </div>
       <div class="filter-selects">
+        <select id="filter-department" aria-label="부서 필터">
+          <option value="전체" ${filters.department === '전체' ? 'selected' : ''}>전체 부서</option>
+          ${deptChoices
+            .map(
+              (d) =>
+                `<option value="${escapeHtml(d)}" ${filters.department === d ? 'selected' : ''}>${escapeHtml(d === COMMON_DEPARTMENT ? '공통' : d)}</option>`
+            )
+            .join('')}
+        </select>
         <select id="filter-type" aria-label="유형 필터">
           <option value="전체" ${filters.type === '전체' ? 'selected' : ''}>전체 유형</option>
           ${(taskTypes || TASK_TYPES).map((t) => `<option value="${escapeHtml(t)}" ${filters.type === t ? 'selected' : ''}>${escapeHtml(t)}</option>`).join('')}
@@ -331,6 +355,14 @@ export function renderFilterBar(filters, taskTypes = TASK_TYPES) {
       </div>
     </div>
   `;
+}
+
+function renderScopedFilterBar(state) {
+  return renderFilterBar(state.filters, getTaskTypes(state.data), {
+    departments: normalizeDepartments(state.data),
+    canViewAll: canActorViewAllDepartments(state.session, state.data),
+    actorDept: resolveActorDepartment(state.session, state.data),
+  });
 }
 
 function renderKpiStrip(summary, scopeLabel) {
@@ -357,7 +389,8 @@ function renderKpiStrip(summary, scopeLabel) {
 }
 
 export function renderDailyView(state) {
-  const dayTasksAll = state.data.tasks.filter((t) => t.date === state.selectedDate);
+  const visibleTasks = filterTasksForActor(state.data.tasks, state.session, state.data);
+  const dayTasksAll = visibleTasks.filter((t) => t.date === state.selectedDate);
   const summary = summarizeTasks(dayTasksAll);
   const filtered = filterTasks(dayTasksAll, state.filters);
 
@@ -386,7 +419,7 @@ export function renderDailyView(state) {
       </div>
 
       ${renderKpiStrip(summary, '일간')}
-      ${renderFilterBar(state.filters, getTaskTypes(state.data))}
+      ${renderScopedFilterBar(state)}
 
       <div class="task-list">
         ${
@@ -472,7 +505,8 @@ export function renderMonthlyView(state) {
   const year = state.selectedYear;
   const month = state.selectedMonth;
   const prefix = getYearMonthPrefix(year, month);
-  const monthTasksAll = state.data.tasks.filter((t) => (t.date || '').startsWith(prefix));
+  const visibleTasks = filterTasksForActor(state.data.tasks, state.session, state.data);
+  const monthTasksAll = visibleTasks.filter((t) => (t.date || '').startsWith(prefix));
   const summary = summarizeTasks(monthTasksAll);
 
   // 날짜별 그룹화
@@ -563,12 +597,12 @@ export function renderMonthlyView(state) {
               </button>
             </div>
           </div>
-          ${renderFilterBar(state.filters, getTaskTypes(state.data))}
+          ${renderScopedFilterBar(state)}
           ${renderMonthlyGroupedList(state, monthFilteredAll, prefix)}
         </div>
       `
           : `
-        ${renderFilterBar(state.filters, getTaskTypes(state.data))}
+        ${renderScopedFilterBar(state)}
         <div class="selected-day-panel">
           <div class="panel-header-row">
             <h3>${month}월 일자별 전체 업무 (총 ${monthFilteredAll.length}건)</h3>
@@ -585,9 +619,10 @@ export function renderMonthlyView(state) {
 export function renderYearlyView(state) {
   const year = state.selectedYear;
   const yearPrefix = `${year}-`;
-  const yearTasks = state.data.tasks.filter((t) => (t.date || '').startsWith(yearPrefix));
+  const visibleTasks = filterTasksForActor(state.data.tasks, state.session, state.data);
+  const yearTasks = visibleTasks.filter((t) => (t.date || '').startsWith(yearPrefix));
   const summary = summarizeTasks(yearTasks);
-  const months = buildYearlyBreakdown(state.data.tasks, year);
+  const months = buildYearlyBreakdown(visibleTasks, year);
   const maxMonthCount = Math.max(1, ...months.map((m) => m.total));
 
   const recentDirectives = filterTasks(
@@ -669,8 +704,9 @@ export function renderYearlyView(state) {
 }
 
 export function renderApprovalQueueView(state) {
+  const visibleTasks = filterTasksForActor(state.data.tasks, state.session, state.data);
   const allApprovalTasks = filterTasks(
-    state.data.tasks.filter((t) => t.useApprovalLine && Array.isArray(t.approvalLine) && t.approvalLine.length > 0),
+    visibleTasks.filter((t) => t.useApprovalLine && Array.isArray(t.approvalLine) && t.approvalLine.length > 0),
     state.filters
   );
 
@@ -718,7 +754,7 @@ export function renderApprovalQueueView(state) {
         </div>
       </section>
 
-      ${renderFilterBar(state.filters, getTaskTypes(state.data))}
+      ${renderScopedFilterBar(state)}
 
       <div class="approval-group">
         <h3 class="group-heading">결재 대기 · 진행 중 (${pendingList.length}건)</h3>
