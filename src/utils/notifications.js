@@ -753,17 +753,16 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
     const isUrgent = task.priority === '긴급';
     const approval = getApprovalSummary(task);
     const assigneeSummary = getAssigneeSummary(task);
-    const taskDept = String(task.department || '').trim();
-    const isScopedDept = Boolean(taskDept && taskDept !== COMMON_DEPARTMENT);
+    const verification = getVerificationSummary(task);
     const rawTargets = [];
 
-    if (isUrgent && isScopedDept && extra?.data) {
+    if (isUrgent && extra?.data) {
       const candidates = [
         ...(Array.isArray(extra.data.accounts) ? extra.data.accounts.filter((a) => a.active !== false) : []),
         ...(Array.isArray(extra.data.staffRoster) ? extra.data.staffRoster : []),
       ];
       for (const p of candidates) {
-        if (canActorViewAllDepartments(p, extra.data) || String(p?.department || '').trim() === taskDept) {
+        if (canActorViewAllDepartments(p, extra.data)) {
           rawTargets.push({ role: p.role, name: p.name });
         }
       }
@@ -776,6 +775,9 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
       assigneeSummary.assignees.forEach((a) => {
         if (a?.name) rawTargets.push({ role: a.role, name: a.name });
       });
+      verification.verifiers.forEach((v) => {
+        if (v?.name) rawTargets.push({ role: v.role, name: v.name });
+      });
     } else if (!isUrgent) {
       if (
         (approval.overallStatus === '결재대기' || approval.overallStatus === '결재진행중') &&
@@ -786,9 +788,14 @@ export function buildPushEventForTaskAction(actionKind, task, actor, extra = {})
       assigneeSummary.assignees.forEach((a) => {
         if (a?.name) rawTargets.push({ role: a.role, name: a.name });
       });
+      if (!approval.enabled) {
+        verification.verifiers.forEach((v) => {
+          if (v?.name) rawTargets.push({ role: v.role, name: v.name });
+        });
+      }
     }
 
-    const broadcastExceptSender = isUrgent && (!isScopedDept || !extra?.data);
+    const broadcastExceptSender = isUrgent && !extra?.data;
     const targetPeople = broadcastExceptSender ? [] : collectTargets(rawTargets);
     if (!broadcastExceptSender && targetPeople.length === 0) return null;
 

@@ -95,7 +95,7 @@ function renderDepartmentOptions(
   if (includeCommon) {
     const isCommon = !selectedDept || selectedDept === COMMON_DEPARTMENT;
     opts.push(
-      `<option value="${escapeHtml(COMMON_DEPARTMENT)}" ${isCommon ? 'selected' : ''}>공통 (전체 부서 공개)</option>`
+      `<option value="${escapeHtml(COMMON_DEPARTMENT)}" ${isCommon ? 'selected' : ''}>공통</option>`
     );
   } else if (includeUnset) {
     opts.push(`<option value="" ${!selectedDept ? 'selected' : ''}>부서 미지정</option>`);
@@ -901,7 +901,7 @@ export function renderSettingsModal(state) {
             isAdmin
               ? `
             <button type="button" class="${tab === 'accounts' ? 'active' : ''}" data-action="set-settings-tab" data-tab="accounts">계정 관리</button>
-            <button type="button" class="${tab === 'staff' ? 'active' : ''}" data-action="set-settings-tab" data-tab="staff">직책 · 직원</button>
+            <button type="button" class="${tab === 'staff' ? 'active' : ''}" data-action="set-settings-tab" data-tab="staff">부서 · 직책 · 직원</button>
             <button type="button" class="${tab === 'types' ? 'active' : ''}" data-action="set-settings-tab" data-tab="types">유형 · 결재</button>
           `
               : ''
