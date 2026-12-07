@@ -789,10 +789,6 @@ export function renderLoginScreen(state) {
           <button type="submit" class="btn-primary login-submit-btn">로그인</button>
         </form>
 
-        <div class="login-footer">
-          <span class="muted">저장소: ${escapeHtml(state.backendLabel)}</span>
-          <button type="button" class="btn-chip" data-action="open-settings" data-tab="storage">저장소 연결 설정</button>
-        </div>
         ${renderPwaInstallCard(state, { compact: true })}
         ${renderApkDownloadCard({ compact: true })}
         <p class="login-help">계정 발급 및 비밀번호 문의는 관리자에게 요청해 주세요.</p>
@@ -802,14 +798,13 @@ export function renderLoginScreen(state) {
 }
 
 export function renderSettingsModal(state) {
-  if (!state.settingsOpen) return '';
+  if (!state.settingsOpen || !state.session) return '';
   const isLoggedIn = Boolean(state.session);
   const isAdmin = Boolean(state.session?.isAdmin);
-  let tab = state.settingsTab || (isAdmin ? 'accounts' : isLoggedIn ? 'profile' : 'storage');
-  if (!isLoggedIn) tab = 'storage';
-  else if (!isAdmin && (tab === 'accounts' || tab === 'staff' || tab === 'types')) tab = 'profile';
+  let tab = state.settingsTab || (isAdmin ? 'accounts' : 'profile');
+  if (tab === 'storage') tab = isAdmin ? 'accounts' : 'profile';
+  if (!isAdmin && (tab === 'accounts' || tab === 'staff' || tab === 'types')) tab = 'profile';
 
-  const cfg = state.storageConfig;
   const profile = state.currentProfile;
   const roster = state.data.staffRoster || [];
   const roles = normalizeRoles(state.data);
@@ -821,7 +816,7 @@ export function renderSettingsModal(state) {
     <div class="modal-backdrop" data-action="close-modal">
       <div class="modal-dialog modal-lg" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="modal-header">
-          <h2 id="settings-title">${isAdmin ? '관리자 설정 · 계정 · 직책 · 결재' : isLoggedIn ? '내 계정 · 환경설정' : '저장소 연결 설정'}</h2>
+          <h2 id="settings-title">${isAdmin ? '관리자 설정 · 계정 · 직책 · 결재' : '내 계정 · 환경설정'}</h2>
           <button type="button" class="icon-btn" data-action="close-modal" aria-label="닫기">${icon('close', 'icon-sm')}</button>
         </div>
 
@@ -840,7 +835,6 @@ export function renderSettingsModal(state) {
               ? `<button type="button" class="${tab === 'profile' ? 'active' : ''}" data-action="set-settings-tab" data-tab="profile">내 정보 · 백업</button>`
               : ''
           }
-          <button type="button" class="${tab === 'storage' ? 'active' : ''}" data-action="set-settings-tab" data-tab="storage">무료 저장소</button>
         </div>
 
         <div class="modal-body form-stack">
@@ -1280,91 +1274,7 @@ export function renderSettingsModal(state) {
               </div>
             </section>
           `
-              : `
-            <section class="settings-card">
-              <h3>무료 저장 공간 추천 & 실시간 연동 설정</h3>
-              <p class="muted">현재 방식: <strong>${escapeHtml(state.backendLabel)}</strong></p>
-
-              <div class="free-tier-table-wrap">
-                <table class="free-tier-table">
-                  <thead>
-                    <tr><th>추천 서비스</th><th>무료 제공량</th><th>특징 (추천 용도)</th></tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td><strong>Supabase</strong> (강력추천)</td>
-                      <td>DB 500MB, 무제한 API, HTTPS</td>
-                      <td>PC+모바일 외부에서도 실시간 공동 수정/결재</td>
-                    </tr>
-                    <tr>
-                      <td><strong>Google Sheets + Apps Script</strong></td>
-                      <td>구글 계정당 완전 무료</td>
-                      <td>엑셀처럼 시트에서 직접 열람·인쇄 가능</td>
-                    </tr>
-                    <tr>
-                      <td><strong>자체 사무실 PC 서버</strong></td>
-                      <td>완전 무료 (내장 server.js)</td>
-                      <td>장례식장 내부 Wi-Fi에서 PC+폰 즉시 공유</td>
-                    </tr>
-                    <tr>
-                      <td><strong>무료 웹 호스팅</strong></td>
-                      <td>Cloudflare Pages / Vercel / GitHub Pages</td>
-                      <td>정적 페이지를 무료 도메인(https)으로 배포</td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-
-              <form id="storage-config-form" class="form-stack" autocomplete="off">
-                <label class="form-field">
-                  <span>저장소 모드 선택</span>
-                  <select name="mode" id="storage-mode-select">
-                    <option value="auto" ${cfg.mode === 'auto' ? 'selected' : ''}>자동 (자체 Node 서버 우선, 없으면 브라우저 로컬)</option>
-                    <option value="local" ${cfg.mode === 'local' ? 'selected' : ''}>브라우저 로컬 저장소만 사용</option>
-                    <option value="supabase" ${cfg.mode === 'supabase' ? 'selected' : ''}>Supabase 무료 클라우드 DB 연동</option>
-                    <option value="gsheets" ${cfg.mode === 'gsheets' ? 'selected' : ''}>Google Sheets (Apps Script) 연동</option>
-                  </select>
-                </label>
-
-                <div id="supabase-fields" class="cloud-fields ${cfg.mode === 'supabase' ? '' : 'is-hidden'}">
-                  <label class="form-field">
-                    <span>Supabase Project URL</span>
-                    <input type="url" name="supabaseUrl" autocomplete="off" placeholder="https://xxxx.supabase.co" value="${escapeHtml(cfg.supabaseUrl)}" />
-                  </label>
-                  <label class="form-field">
-                    <span>Supabase Publishable / Anon Public Key</span>
-                    <input type="text" name="supabaseAnonKey" autocomplete="off" placeholder="sb_publishable_... 또는 eyJhbGci..." value="${escapeHtml(cfg.supabaseAnonKey)}" />
-                  </label>
-                  <div class="snippet-box">
-                    <div class="snippet-head">
-                      <span>1) Supabase SQL Editor에 실행할 테이블 생성 SQL</span>
-                      <button type="button" class="btn-chip" data-action="copy-sql">SQL 복사</button>
-                    </div>
-                    <pre>${escapeHtml(SUPABASE_SQL_SNIPPET)}</pre>
-                  </div>
-                </div>
-
-                <div id="gsheets-fields" class="cloud-fields ${cfg.mode === 'gsheets' ? '' : 'is-hidden'}">
-                  <label class="form-field">
-                    <span>Google Apps Script 웹 앱 URL</span>
-                    <input type="url" name="gsheetsWebAppUrl" autocomplete="off" placeholder="https://script.google.com/macros/s/.../exec" value="${escapeHtml(cfg.gsheetsWebAppUrl)}" />
-                  </label>
-                  <div class="snippet-box">
-                    <div class="snippet-head">
-                      <span>1) 구글 시트 [확장 프로그램 → Apps Script]에 붙여넣을 코드</span>
-                      <button type="button" class="btn-chip" data-action="copy-gs">스크립트 복사</button>
-                    </div>
-                    <pre>${escapeHtml(APPS_SCRIPT_SNIPPET)}</pre>
-                  </div>
-                </div>
-
-                <div class="storage-btn-row">
-                  <button type="button" class="btn-secondary" data-action="test-storage">연결 테스트</button>
-                  <button type="submit" class="btn-primary">저장소 설정 적용 및 동기화</button>
-                </div>
-              </form>
-            </section>
-          `
+              : ''
           }
         </div>
       </div>

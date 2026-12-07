@@ -486,8 +486,7 @@ function render() {
               <img class="brand-logo-img" src="./assets/jinju-logo.png?v=20261207b" alt="진주장례식장 로고" />
             </div>
             <div class="brand-text">
-              <h1>진주장례식장 업무공유</h1>
-              <p class="brand-sub">일·월·연 업무관리 및 지시사항 결재</p>
+              <h1>진주장례식장</h1>
             </div>
           </div>
 
@@ -512,9 +511,6 @@ function render() {
           </nav>
 
           <div class="header-actions">
-            <button type="button" id="sync-status-pill" class="sync-pill" data-action="open-settings" data-tab="storage" title="저장소 설정 및 무료 클라우드 안내">
-              ${icon('cloud', 'icon-sm')}<span>${escapeHtml(state.backendLabel)}</span>
-            </button>
             ${
               state.pwaInstallPrompt && !state.pwaInstalled
                 ? `<button type="button" class="header-install-btn" data-action="install-pwa" title="홈 화면에 앱 설치">앱 설치</button>`
