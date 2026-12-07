@@ -108,6 +108,7 @@ export function saveSession(account, { autoLogin = loadAutoLoginPref() } = {}) {
     username: account.username,
     role: account.role,
     name: account.name,
+    department: account.department || '',
     isAdmin: Boolean(account.isAdmin),
     autoLogin: Boolean(autoLogin),
     loggedInAt: new Date().toISOString(),

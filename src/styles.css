@@ -619,6 +619,11 @@ button {
   color: var(--text-sub);
   border-color: var(--border);
 }
+.badge-dept {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #bae6fd;
+}
 .badge-date {
   background: #eef2f7;
   color: var(--primary);
@@ -1532,6 +1537,12 @@ button {
   gap: 8px;
 }
 
+.form-row-4 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
 .sub-section-title {
   margin: 0 0 8px;
   font-size: 0.9rem;
@@ -2359,6 +2370,26 @@ button {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
+.dept-quick-pick-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-dept-pick {
+  font-size: 0.76rem;
+}
+
+.staff-dept-tag {
+  font-style: normal;
+  font-size: 0.72rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
 .manual-person-details {
   font-size: 0.8rem;
   color: var(--text-sub);
@@ -2549,6 +2580,10 @@ button {
 
   .form-row-3 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .form-row-4 {
+    grid-template-columns: 1fr 1fr 1.2fr auto;
   }
 
   .modal-backdrop {

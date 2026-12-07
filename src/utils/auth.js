@@ -176,11 +176,15 @@ export function authenticateAccount(data, username, password) {
   return account;
 }
 
-export function createAccount(data, { username, password, role, name, isAdmin = false, syncToRoster = true }) {
+export function createAccount(
+  data,
+  { username, password, role, name, department = '', isAdmin = false, syncToRoster = true }
+) {
   const cleanId = String(username || '').trim();
   const cleanPw = String(password || '');
   const cleanRole = String(role || '').trim();
   const cleanName = String(name || '').trim();
+  const cleanDept = String(department || '').trim();
 
   if (!cleanId || /\s/.test(cleanId)) {
     throw new Error('계정 ID는 공백 없이 입력해 주세요.');
@@ -204,6 +208,7 @@ export function createAccount(data, { username, password, role, name, isAdmin = 
     passwordHash: hashPassword(cleanPw),
     role: cleanRole,
     name: cleanName,
+    department: cleanDept,
     isAdmin: Boolean(isAdmin),
     active: true,
     createdAt: nowIso,
@@ -214,8 +219,13 @@ export function createAccount(data, { username, password, role, name, isAdmin = 
   const nextRoles = roles.includes(cleanRole) ? roles : [...roles, cleanRole];
 
   let nextRoster = [...(base.staffRoster || [])];
-  if (syncToRoster && !nextRoster.some((s) => s.role === cleanRole && s.name === cleanName)) {
-    nextRoster.push({ id: createId('st'), role: cleanRole, name: cleanName });
+  if (syncToRoster) {
+    const existingIdx = nextRoster.findIndex((s) => s.role === cleanRole && s.name === cleanName);
+    if (existingIdx === -1) {
+      nextRoster.push({ id: createId('st'), role: cleanRole, name: cleanName, department: cleanDept });
+    } else if (cleanDept) {
+      nextRoster[existingIdx] = { ...nextRoster[existingIdx], department: cleanDept };
+    }
   }
 
   return {
@@ -226,7 +236,7 @@ export function createAccount(data, { username, password, role, name, isAdmin = 
   };
 }
 
-export function updateAccount(data, accountId, { username, password, role, name, isAdmin, active }) {
+export function updateAccount(data, accountId, { username, password, role, name, department, isAdmin, active }) {
   const base = ensureDefaultAccounts(data);
   const target = base.accounts.find((a) => a.id === accountId);
   if (!target) {
@@ -236,6 +246,8 @@ export function updateAccount(data, accountId, { username, password, role, name,
   const cleanId = String(username ?? target.username).trim();
   const cleanRole = String(role ?? target.role).trim();
   const cleanName = String(name ?? target.name).trim();
+  const cleanDept =
+    department !== undefined ? String(department || '').trim() : String(target.department || '').trim();
 
   if (!cleanId || /\s/.test(cleanId)) {
     throw new Error('계정 ID는 공백 없이 입력해 주세요.');
@@ -281,6 +293,7 @@ export function updateAccount(data, accountId, { username, password, role, name,
           passwordHash: nextPasswordHash,
           role: cleanRole,
           name: cleanName,
+          department: cleanDept,
           isAdmin: nextIsAdmin,
           active: nextActive,
           updatedAt: new Date().toISOString(),
@@ -290,7 +303,7 @@ export function updateAccount(data, accountId, { username, password, role, name,
 
   const nextRoster = (base.staffRoster || []).map((s) =>
     s.role === target.role && s.name === target.name
-      ? { ...s, role: cleanRole, name: cleanName }
+      ? { ...s, role: cleanRole, name: cleanName, department: cleanDept }
       : s
   );
 

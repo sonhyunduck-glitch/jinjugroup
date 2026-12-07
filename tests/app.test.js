@@ -10,6 +10,8 @@ import {
   getMonthMatrix,
 } from '../src/utils/date.js';
 import {
+  DEFAULT_DEPARTMENTS,
+  addDepartment,
   addRole,
   addTaskTypeConfig,
   applyApprovalAction,
@@ -21,9 +23,13 @@ import {
   canActorDeleteComment,
   canActorDeleteTask,
   canActorEditTask,
+  canActorViewAllDepartments,
+  canActorViewTask,
+  deleteDepartment,
   deleteRole,
   deleteTaskTypeConfig,
   filterTasks,
+  filterTasksForActor,
   formatPeopleText,
   getApprovalSummary,
   getApprovalTemplates,
@@ -31,9 +37,11 @@ import {
   getTaskTypeConfig,
   getTaskTypes,
   getVerificationSummary,
+  normalizeDepartments,
   normalizePeopleList,
   normalizeRoles,
   normalizeTaskTypeConfigs,
+  renameDepartment,
   renameRole,
   resubmitApprovalLine,
   sortApprovalStepsByRole,
@@ -50,6 +58,7 @@ import {
 } from '../src/utils/funeralStatus.js';
 import {
   buildPushEventForTaskAction,
+  diffTasksForNotifications,
   isCapacitorNative,
   requestBrowserNotificationPermissionDetailed,
 } from '../src/utils/notifications.js';
@@ -61,7 +70,6 @@ import {
   deleteAccount,
   updateAccount,
 } from '../src/utils/auth.js';
-import { diffTasksForNotifications } from '../src/utils/notifications.js';
 import { createAppServer } from '../server.js';
 
 test('date helpers compute valid ISO dates and 7-column calendar matrices', () => {
@@ -870,4 +878,133 @@ test('only comment author or admin account can delete a comment', () => {
   assert.equal(canActorDeleteComment(legacyComment, authorSession), true);
   assert.equal(canActorDeleteComment(legacyComment, adminSession), true);
   assert.equal(canActorDeleteComment(legacyComment, otherSession), false);
+});
+
+test('department management CRUD syncs roster, accounts, and tasks', () => {
+  const seed = createInitialData();
+  assert.deepEqual(DEFAULT_DEPARTMENTS, ['대표이사', '관리이사', '사무실', '조리부']);
+  assert.deepEqual(normalizeDepartments(seed), DEFAULT_DEPARTMENTS);
+
+  const added = addDepartment(seed, '시설관리팀');
+  assert.ok(normalizeDepartments(added).includes('시설관리팀'));
+  // Duplicate insert throws
+  assert.throws(() => addDepartment(added, '시설관리팀'), /이미 등록된 부서/);
+
+  const withData = {
+    ...added,
+    staffRoster: [
+      ...(added.staffRoster || []),
+      { role: '과장', name: '김시설', department: '시설관리팀' },
+    ],
+    accounts: [
+      ...(added.accounts || []),
+      { id: 'acc_fac', username: 'fac1', role: '과장', name: '김시설', department: '시설관리팀', isAdmin: false },
+    ],
+    tasks: [
+      { id: 't_fac', title: '보일러 점검', department: '시설관리팀', scope: 'daily', date: '2026-12-07' },
+    ],
+  };
+
+  const renamed = renameDepartment(withData, '시설관리팀', '시설부');
+  assert.ok(renamed.departments.includes('시설부'));
+  assert.ok(!renamed.departments.includes('시설관리팀'));
+  assert.equal(renamed.staffRoster.find((s) => s.name === '김시설').department, '시설부');
+  assert.equal(renamed.accounts.find((a) => a.id === 'acc_fac').department, '시설부');
+  assert.equal(renamed.tasks.find((t) => t.id === 't_fac').department, '시설부');
+
+  const deleted = deleteDepartment(renamed, '시설부');
+  assert.ok(!deleted.departments.includes('시설부'));
+  assert.equal(deleted.staffRoster.find((s) => s.name === '김시설').department, '');
+  assert.equal(deleted.accounts.find((a) => a.id === 'acc_fac').department, '');
+  assert.equal(deleted.tasks.find((t) => t.id === 't_fac').department, '공통');
+});
+
+test('department visibility scopes lower departments while executives and admin see all', () => {
+  const data = {
+    departments: [...DEFAULT_DEPARTMENTS],
+    staffRoster: [
+      { role: '대표이사', name: '김대표', department: '대표이사' },
+      { role: '관리이사', name: '박이사', department: '관리이사' },
+      { role: '과장', name: '이사무', department: '사무실' },
+      { role: '조리사', name: '최조리', department: '조리부' },
+    ],
+    accounts: [],
+  };
+
+  const adminActor = { accountId: 'acc_admin', role: '관리자', name: '관리자', isAdmin: true };
+  const ceoActor = { accountId: 'acc_ceo', role: '대표이사', name: '김대표', department: '대표이사', isAdmin: false };
+  const dirActor = { accountId: 'acc_dir', role: '관리이사', name: '박이사', department: '관리이사', isAdmin: false };
+  const officeActor = { accountId: 'acc_office', role: '과장', name: '이사무', department: '사무실', isAdmin: false };
+  const kitchenActor = { accountId: 'acc_kitchen', role: '조리사', name: '최조리', department: '조리부', isAdmin: false };
+
+  assert.equal(canActorViewAllDepartments(adminActor, data), true);
+  assert.equal(canActorViewAllDepartments(ceoActor, data), true);
+  assert.equal(canActorViewAllDepartments(dirActor, data), true);
+  assert.equal(canActorViewAllDepartments(officeActor, data), false);
+  assert.equal(canActorViewAllDepartments(kitchenActor, data), false);
+
+  const tasks = [
+    { id: 't_common', title: '전체 공지', department: '공통', author: { role: '관리이사', name: '박이사' } },
+    { id: 't_office', title: '사무실 정산', department: '사무실', author: { role: '과장', name: '이사무' } },
+    { id: 't_kitchen', title: '주방 식자재 발주', department: '조리부', author: { role: '조리사', name: '최조리' } },
+    {
+      id: 't_kitchen_involving_office',
+      title: '조리부·사무실 협업',
+      department: '조리부',
+      author: { role: '조리사', name: '최조리' },
+      assignees: [{ role: '과장', name: '이사무', confirmed: false }],
+    },
+  ];
+
+  assert.equal(filterTasksForActor(tasks, adminActor, data).length, 4);
+  assert.equal(filterTasksForActor(tasks, ceoActor, data).length, 4);
+  assert.equal(filterTasksForActor(tasks, dirActor, data).length, 4);
+
+  const officeVisibleIds = filterTasksForActor(tasks, officeActor, data).map((t) => t.id);
+  assert.deepEqual(officeVisibleIds, ['t_common', 't_office', 't_kitchen_involving_office']);
+
+  const kitchenVisibleIds = filterTasksForActor(tasks, kitchenActor, data).map((t) => t.id);
+  assert.deepEqual(kitchenVisibleIds, ['t_common', 't_kitchen', 't_kitchen_involving_office']);
+
+  // Filter by explicit department
+  const onlyKitchen = filterTasks(tasks, { department: '조리부' });
+  assert.deepEqual(onlyKitchen.map((t) => t.id), ['t_kitchen', 't_kitchen_involving_office']);
+  assert.equal(canActorViewTask(tasks[2], officeActor, data), false);
+});
+
+test('diffTasksForNotifications and urgent create push respect department scope', () => {
+  const data = {
+    departments: [...DEFAULT_DEPARTMENTS],
+    staffRoster: [
+      { role: '대표이사', name: '김대표', department: '대표이사' },
+      { role: '관리이사', name: '박이사', department: '관리이사' },
+      { role: '과장', name: '이사무', department: '사무실' },
+      { role: '조리사', name: '최조리', department: '조리부' },
+    ],
+    accounts: [],
+  };
+
+  const officeSession = { role: '과장', name: '이사무', department: '사무실', isAdmin: false };
+  const kitchenSession = { role: '조리사', name: '최조리', department: '조리부', isAdmin: false };
+  const dirSession = { role: '관리이사', name: '박이사', department: '관리이사', isAdmin: false };
+
+  const urgentKitchenTask = {
+    id: 't_urgent_kitchen',
+    title: '주방 냉장고 긴급 점검',
+    department: '조리부',
+    priority: '긴급',
+    type: '지시',
+    author: { role: '관리이사', name: '박이사' },
+    assignees: [{ role: '조리사', name: '최조리', confirmed: false }],
+    approvalLine: [],
+  };
+
+  assert.equal(diffTasksForNotifications([], [urgentKitchenTask], officeSession, data).length, 0);
+  assert.equal(diffTasksForNotifications([], [urgentKitchenTask], kitchenSession, data).length, 1);
+
+  const urgentPush = buildPushEventForTaskAction('create', urgentKitchenTask, dirSession, { data });
+  const targetNames = urgentPush.targetPeople.map((p) => p.name);
+  assert.ok(targetNames.includes('김대표'));
+  assert.ok(targetNames.includes('최조리'));
+  assert.ok(!targetNames.includes('이사무'));
 });

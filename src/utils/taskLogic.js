@@ -20,6 +20,10 @@ export const DEFAULT_ROLES = [
 
 export const ROLES = DEFAULT_ROLES;
 
+export const DEFAULT_DEPARTMENTS = ['대표이사', '관리이사', '사무실', '조리부'];
+export const COMMON_DEPARTMENT = '공통';
+export const EXECUTIVE_DEPARTMENTS = ['대표이사', '관리이사'];
+
 export const CATEGORIES = [
   '빈소·의전',
   '시설·안전',
@@ -726,6 +730,7 @@ export function filterTasks(tasks, filters = {}) {
     type = '전체',
     status = '전체',
     category = '전체',
+    department = '전체',
     approvalFilter = '전체',
   } = filters;
 
@@ -736,6 +741,10 @@ export function filterTasks(tasks, filters = {}) {
       if (type !== '전체' && t.type !== type) return false;
       if (status !== '전체' && t.status !== status) return false;
       if (category !== '전체' && t.category !== category) return false;
+      if (department !== '전체') {
+        const taskDept = String(t.department || '').trim() || COMMON_DEPARTMENT;
+        if (taskDept !== department) return false;
+      }
 
       if (approvalFilter !== '전체') {
         const sum = getApprovalSummary(t);
@@ -757,6 +766,7 @@ export function filterTasks(tasks, filters = {}) {
           t.title,
           t.content,
           t.location,
+          t.department || COMMON_DEPARTMENT,
           t.category,
           t.type,
           t.author?.role,
@@ -919,7 +929,7 @@ export function formatShareText(task) {
   const lines = [
     `[진주장례식장 ${task.type || '업무공유'}] ${task.title}`,
     `• 일자: ${task.date}${task.location ? ` / 장소: ${task.location}` : ''}`,
-    `• 분야: ${task.category} | 중요도: ${task.priority} | 상태: ${task.status}`,
+    `• 부서: ${task.department || COMMON_DEPARTMENT} | 분야: ${task.category} | 중요도: ${task.priority} | 상태: ${task.status}`,
     `• 작성자: ${authorText} | 담당자: ${assigneeText} | 확인자: ${verifierText}`,
   ];
 
@@ -1060,9 +1070,10 @@ export function deleteRole(data, targetRole) {
 /**
  * 직원 명부의 직책/이름 수정 (선택 시 기존 업무 내 동일 인물 정보도 일괄 반영)
  */
-export function updateStaffMember(data, staffId, { role, name }, { updateExistingTasks = true } = {}) {
+export function updateStaffMember(data, staffId, { role, name, department }, { updateExistingTasks = true } = {}) {
   const nextRole = String(role || '').trim();
   const nextName = String(name || '').trim();
+  const nextDepartment = department !== undefined ? String(department || '').trim() : undefined;
   if (!nextRole || !nextName) {
     throw new Error('직책과 이름을 모두 입력해 주세요.');
   }
@@ -1073,14 +1084,23 @@ export function updateStaffMember(data, staffId, { role, name }, { updateExistin
 
   const roles = normalizeRoles(data);
   const nextRoles = roles.includes(nextRole) ? roles : [...roles, nextRole];
+  const resolvedDept = nextDepartment !== undefined ? nextDepartment : String(prev.department || '').trim();
+  const nextDepartments = normalizeDepartments({
+    ...data,
+    departments: [
+      ...normalizeDepartments(data),
+      ...(resolvedDept && resolvedDept !== COMMON_DEPARTMENT ? [resolvedDept] : []),
+    ],
+  });
+
   const nextRoster = roster.map((s) =>
-    s.id === staffId ? { ...s, role: nextRole, name: nextName } : s
+    s.id === staffId ? { ...s, role: nextRole, name: nextName, department: resolvedDept } : s
   );
 
   const nextAccounts = Array.isArray(data.accounts)
     ? data.accounts.map((a) =>
         a.name === prev.name && a.role === prev.role
-          ? { ...a, role: nextRole, name: nextName }
+          ? { ...a, role: nextRole, name: nextName, department: resolvedDept }
           : a
       )
     : data.accounts;
@@ -1136,9 +1156,183 @@ export function updateStaffMember(data, staffId, { role, name }, { updateExistin
   return {
     ...data,
     roles: nextRoles,
+    departments: nextDepartments,
     staffRoster: nextRoster,
     accounts: nextAccounts,
     taskTypeConfigs: nextTaskTypeConfigs,
     tasks: nextTasks,
   };
+}
+
+/**
+ * 부서 카테고리 목록 정규화
+ */
+export function normalizeDepartments(data) {
+  const base =
+    Array.isArray(data?.departments) && data.departments.length > 0
+      ? data.departments
+      : DEFAULT_DEPARTMENTS;
+  const set = new Set();
+  for (const d of base) {
+    const clean = String(d || '').trim();
+    if (clean && clean !== COMMON_DEPARTMENT && clean !== '전체') {
+      set.add(clean);
+    }
+  }
+  for (const s of data?.staffRoster || []) {
+    const clean = String(s?.department || '').trim();
+    if (clean && clean !== COMMON_DEPARTMENT && clean !== '전체') set.add(clean);
+  }
+  for (const a of data?.accounts || []) {
+    const clean = String(a?.department || '').trim();
+    if (clean && clean !== COMMON_DEPARTMENT && clean !== '전체') set.add(clean);
+  }
+  return Array.from(set);
+}
+
+export function addDepartment(data, newDept) {
+  const clean = String(newDept || '').trim();
+  if (!clean) throw new Error('부서명을 입력해 주세요.');
+  if (clean === COMMON_DEPARTMENT || clean === '전체') {
+    throw new Error(`'${clean}'은(는) 기본 예약 이름이므로 추가할 수 없습니다.`);
+  }
+  const current = normalizeDepartments(data);
+  if (current.includes(clean)) {
+    throw new Error('이미 등록된 부서입니다.');
+  }
+  return {
+    ...data,
+    departments: [...current, clean],
+  };
+}
+
+export function renameDepartment(data, oldDept, newDept, { updateExistingTasks = true } = {}) {
+  const oldClean = String(oldDept || '').trim();
+  const newClean = String(newDept || '').trim();
+  if (!oldClean || !newClean) {
+    throw new Error('변경할 부서명을 입력해 주세요.');
+  }
+  if (newClean === COMMON_DEPARTMENT || newClean === '전체') {
+    throw new Error(`'${newClean}'은(는) 부서명으로 사용할 수 없습니다.`);
+  }
+  const current = normalizeDepartments(data);
+  if (oldClean !== newClean && current.includes(newClean)) {
+    throw new Error('이미 존재하는 부서명입니다.');
+  }
+  const nextDepartments = current.map((d) => (d === oldClean ? newClean : d));
+  if (!nextDepartments.includes(newClean)) nextDepartments.push(newClean);
+
+  const nextRoster = (data?.staffRoster || []).map((s) =>
+    s.department === oldClean ? { ...s, department: newClean } : s
+  );
+  const nextAccounts = Array.isArray(data?.accounts)
+    ? data.accounts.map((a) =>
+        a.department === oldClean ? { ...a, department: newClean } : a
+      )
+    : data?.accounts;
+  const nextTasks = updateExistingTasks
+    ? (data?.tasks || []).map((t) =>
+        t.department === oldClean ? { ...t, department: newClean } : t
+      )
+    : data?.tasks || [];
+
+  return {
+    ...data,
+    departments: nextDepartments,
+    staffRoster: nextRoster,
+    accounts: nextAccounts,
+    tasks: nextTasks,
+  };
+}
+
+export function deleteDepartment(data, targetDept) {
+  const cleanTarget = String(targetDept || '').trim();
+  const current = normalizeDepartments(data);
+  if (current.length <= 1) {
+    throw new Error('최소 1개 이상의 부서가 남아 있어야 합니다.');
+  }
+  const nextDepartments = current.filter((d) => d !== cleanTarget);
+  const nextRoster = (data?.staffRoster || []).map((s) =>
+    s.department === cleanTarget ? { ...s, department: '' } : s
+  );
+  const nextAccounts = Array.isArray(data?.accounts)
+    ? data.accounts.map((a) =>
+        a.department === cleanTarget ? { ...a, department: '' } : a
+      )
+    : data?.accounts;
+  const nextTasks = (data?.tasks || []).map((t) =>
+    t.department === cleanTarget ? { ...t, department: COMMON_DEPARTMENT } : t
+  );
+  return {
+    ...data,
+    departments: nextDepartments,
+    staffRoster: nextRoster,
+    accounts: nextAccounts,
+    tasks: nextTasks,
+  };
+}
+
+/**
+ * 사용자의 소속 부서 판별 및 부서별 열람 권한 검사
+ */
+export function resolveActorDepartment(actor, data) {
+  if (!actor) return '';
+  const direct = String(actor.department || '').trim();
+  if (direct && direct !== COMMON_DEPARTMENT) return direct;
+
+  const actorAccId = String(actor.accountId || actor.id || '').trim();
+  const accounts = Array.isArray(data?.accounts) ? data.accounts : [];
+  const matchedAcc =
+    (actorAccId && accounts.find((a) => a.id === actorAccId)) ||
+    accounts.find((a) => a.name && a.name === actor.name && (!a.role || !actor.role || a.role === actor.role));
+  if (matchedAcc?.department) {
+    return String(matchedAcc.department).trim();
+  }
+
+  const roster = Array.isArray(data?.staffRoster) ? data.staffRoster : [];
+  const matchedStaff =
+    roster.find((s) => s.name === actor.name && s.role === actor.role) ||
+    roster.find((s) => s.name === actor.name);
+  if (matchedStaff?.department) {
+    return String(matchedStaff.department).trim();
+  }
+
+  const actorRole = String(actor.role || '').trim();
+  if (EXECUTIVE_DEPARTMENTS.includes(actorRole)) {
+    return actorRole;
+  }
+  return '';
+}
+
+export function canActorViewAllDepartments(actor, data) {
+  if (!actor) return false;
+  if (actor.isAdmin) return true;
+  const dept = resolveActorDepartment(actor, data);
+  if (EXECUTIVE_DEPARTMENTS.includes(dept)) return true;
+  const role = String(actor.role || '').trim();
+  if (EXECUTIVE_DEPARTMENTS.includes(role)) return true;
+  return false;
+}
+
+export function canActorViewTask(task, actor, data) {
+  if (!task || !actor) return false;
+  if (canActorViewAllDepartments(actor, data)) return true;
+
+  const taskDept = String(task.department || '').trim();
+  if (!taskDept || taskDept === COMMON_DEPARTMENT) return true;
+
+  const actorDept = resolveActorDepartment(actor, data);
+  if (actorDept && taskDept === actorDept) return true;
+
+  if (isTaskAuthor(task, actor)) return true;
+  if (normalizeAssignees(task).some((a) => canActorMatchPerson(a, actor))) return true;
+  if (normalizeVerifiers(task).some((v) => canActorMatchPerson(v, actor))) return true;
+  if ((Array.isArray(task.approvalLine) ? task.approvalLine : []).some((s) => canActorMatchPerson(s, actor))) {
+    return true;
+  }
+  return false;
+}
+
+export function filterTasksForActor(tasks, actor, data) {
+  return (tasks || []).filter((t) => canActorViewTask(t, actor, data));
 }
