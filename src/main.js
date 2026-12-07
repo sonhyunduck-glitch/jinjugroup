@@ -82,6 +82,7 @@ import {
   canActorDeleteComment,
   canActorDeleteTask,
   canActorEditTask,
+  canActorMatchPerson,
   canActorViewAllDepartments,
   canActorViewTask,
   createId,
@@ -299,7 +300,13 @@ async function pollRemoteUpdates() {
       showToast('계정 상태가 변경되어 로그아웃되었습니다.', 'error');
       return;
     }
-    state.session = { ...state.session, department: matched.department || '' };
+    state.session = {
+      ...state.session,
+      isAdmin: Boolean(matched.isAdmin),
+      role: matched.role,
+      name: matched.name,
+      department: matched.department || '',
+    };
 
     if (newNotifs.length > 0) {
       pushNotifications(newNotifs);
@@ -624,6 +631,7 @@ function rerenderPeoplePicker(fieldKey) {
     roles: normalizeRoles(state.data),
     departments: normalizeDepartments(state.data),
     selectedDepartment: state.formDraft.department || COMMON_DEPARTMENT,
+    excludePerson: fieldKey === 'assignees' ? state.formDraft.author : null,
   });
 
   const nextWrap = document.getElementById(`picker-wrap-${fieldKey}`);
@@ -945,7 +953,9 @@ function handleClick(e) {
       state.detailTaskId = null;
       const cloned = JSON.parse(JSON.stringify(task));
       cloned.department = normalizeTaskDepartment(cloned.department);
-      cloned.assignees = normalizePeopleList(cloned.assignees, cloned.assignee);
+      cloned.assignees = normalizePeopleList(cloned.assignees, cloned.assignee).filter(
+        (p) => !canActorMatchPerson(p, cloned.author)
+      );
       cloned.verifiers = normalizePeopleList(cloned.verifiers, cloned.verifier);
       state.formDraft = cloned;
       render();
@@ -970,7 +980,11 @@ function handleClick(e) {
       const key = target.dataset.target;
       const dept = String(target.dataset.dept || '').trim();
       if ((key !== 'assignees' && key !== 'verifiers') || !dept) return;
-      const members = (state.data.staffRoster || []).filter((s) => s.department === dept);
+      const members = (state.data.staffRoster || []).filter(
+        (s) =>
+          s.department === dept &&
+          !(key === 'assignees' && canActorMatchPerson(s, state.formDraft.author))
+      );
       if (members.length === 0) return;
       const cur = normalizePeopleList(state.formDraft[key]);
       const allSelected = members.every((m) =>
@@ -1005,6 +1019,10 @@ function handleClick(e) {
       if (!name) {
         showToast('이름을 입력해 주세요.', 'error');
         nameEl?.focus();
+        return;
+      }
+      if (key === 'assignees' && canActorMatchPerson({ role, name }, state.formDraft.author)) {
+        showToast('글 작성자는 담당자(수행자)로 추가할 수 없습니다.', 'error');
         return;
       }
       const cur = normalizePeopleList(state.formDraft[key]);
@@ -2164,7 +2182,9 @@ async function handleSubmit(e) {
       ? (d.approvalLine || []).filter((s) => s.stepLabel.trim() || s.role.trim() || s.name.trim())
       : [];
 
-    const assigneesList = normalizePeopleList(d.assignees);
+    const assigneesList = normalizePeopleList(d.assignees).filter(
+      (p) => !canActorMatchPerson(p, d.author)
+    );
     const verifiersList = normalizePeopleList(d.verifiers);
     const assigneeSummary = summarizePeopleList(assigneesList);
     const verifierSummary = summarizePeopleList(verifiersList);

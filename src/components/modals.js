@@ -152,20 +152,23 @@ export function renderPeopleButtonPicker({
   roles,
   departments,
   selectedDepartment = COMMON_DEPARTMENT,
+  excludePerson = null,
 }) {
-  const selected = normalizePeopleList(selectedList);
+  const isExcluded = (p) => Boolean(excludePerson && canActorConfirmVerifier(p, excludePerson));
+  const eligibleRoster = (roster || []).filter((s) => !isExcluded(s));
+  const selected = normalizePeopleList(selectedList).filter((p) => !isExcluded(p));
   const isSelected = (role, name) => selected.some((p) => p.role === role && p.name === name);
   const activeDept = normalizeTaskDepartment(selectedDepartment);
   const isAllDept = activeDept === COMMON_DEPARTMENT;
   const visibleRoster = isAllDept
-    ? roster || []
-    : (roster || []).filter((s) => String(s?.department || '').trim() === activeDept);
+    ? eligibleRoster
+    : eligibleRoster.filter((s) => String(s?.department || '').trim() === activeDept);
   const otherRoster = isAllDept
     ? []
-    : (roster || []).filter((s) => String(s?.department || '').trim() !== activeDept);
+    : eligibleRoster.filter((s) => String(s?.department || '').trim() !== activeDept);
 
   const deptCounts = new Map();
-  for (const s of roster || []) {
+  for (const s of eligibleRoster) {
     const d = String(s?.department || '').trim();
     if (d && d !== COMMON_DEPARTMENT) {
       deptCounts.set(d, (deptCounts.get(d) || 0) + 1);
@@ -427,6 +430,7 @@ export function renderTaskFormModal(state) {
               roles,
               departments,
               selectedDepartment: draft.department || COMMON_DEPARTMENT,
+              excludePerson: draft.author,
             })}
 
             ${renderPeopleButtonPicker({

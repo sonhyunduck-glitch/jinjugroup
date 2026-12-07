@@ -20,6 +20,7 @@ import {
   buildYearlyBreakdown,
   canActorActOnApprovalStep,
   canActorConfirmVerifier,
+  canActorDeleteTask,
   canActorEditTask,
   canActorMatchPerson,
   filterTasks,
@@ -172,6 +173,7 @@ export function renderTaskCard(task, { showDate = false, session = null } = {}) 
     (sum.overallStatus === '결재대기' || sum.overallStatus === '결재진행중') &&
     canActorActOnApprovalStep(sum.currentStep, session);
   const canEdit = canActorEditTask(task, session);
+  const canDelete = canActorDeleteTask(task, session);
   const commentCount = Array.isArray(task.comments) ? task.comments.length : 0;
 
   return `
@@ -298,6 +300,14 @@ export function renderTaskCard(task, { showDate = false, session = null } = {}) 
               ? `<button type="button" class="ghost-btn" data-action="open-edit" data-id="${escapeHtml(task.id)}">
                   ${icon('edit', 'icon-sm')}
                   <span>수정</span>
+                </button>`
+              : ''
+          }
+          ${
+            canDelete
+              ? `<button type="button" class="ghost-btn danger" data-action="delete-task" data-id="${escapeHtml(task.id)}" title="업무 삭제">
+                  ${icon('trash', 'icon-sm')}
+                  <span>삭제</span>
                 </button>`
               : ''
           }
