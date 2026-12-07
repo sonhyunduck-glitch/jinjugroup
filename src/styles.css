@@ -2461,6 +2461,7 @@ button {
     border-radius: 9px;
     font-size: 0.88rem;
     font-weight: 600;
+    white-space: nowrap;
   }
 
   .nav-tab:hover {
