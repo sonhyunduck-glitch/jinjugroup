@@ -29,6 +29,7 @@ import {
   getTaskTypes,
   getVerificationSummary,
   normalizeDepartments,
+  normalizeTaskDepartment,
   summarizeTasks,
 } from '../utils/taskLogic.js';
 
@@ -178,7 +179,7 @@ export function renderTaskCard(task, { showDate = false, session = null } = {}) 
       <div class="task-card-top">
         <div class="task-badges">
           <span class="badge ${badgeClassForType(task.type)}">${escapeHtml(task.type)}</span>
-          <span class="badge badge-dept">${escapeHtml(task.department || COMMON_DEPARTMENT)}</span>
+          <span class="badge badge-dept">${escapeHtml(normalizeTaskDepartment(task.department))}</span>
           <span class="badge badge-category">${escapeHtml(task.category)}</span>
           <span class="badge ${badgeClassForPriority(task.priority)}">${escapeHtml(task.priority)}</span>
           ${showDate ? `<span class="badge badge-date">${escapeHtml(formatShortDate(task.date))}</span>` : ''}
@@ -330,7 +331,7 @@ export function renderFilterBar(
           ${deptChoices
             .map(
               (d) =>
-                `<option value="${escapeHtml(d)}" ${filters.department === d ? 'selected' : ''}>${escapeHtml(d === COMMON_DEPARTMENT ? '공통' : d)}</option>`
+                `<option value="${escapeHtml(d)}" ${filters.department === d ? 'selected' : ''}>${escapeHtml(d)}</option>`
             )
             .join('')}
         </select>

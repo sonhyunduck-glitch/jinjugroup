@@ -71,6 +71,7 @@ import {
 import { createInitialData } from './utils/seed.js';
 import {
   COMMON_DEPARTMENT,
+  EXECUTIVE_DEPARTMENTS,
   TASK_STATUSES,
   addDepartment,
   addRole,
@@ -97,6 +98,7 @@ import {
   normalizeDepartments,
   normalizePeopleList,
   normalizeRoles,
+  normalizeTaskDepartment,
   normalizeTaskTypeConfigs,
   normalizeVerifiers,
   renameDepartment,
@@ -620,6 +622,8 @@ function rerenderPeoplePicker(fieldKey) {
     selectedList: state.formDraft[fieldKey],
     roster: state.data.staffRoster || [],
     roles: normalizeRoles(state.data),
+    departments: normalizeDepartments(state.data),
+    selectedDepartment: state.formDraft.department || COMMON_DEPARTMENT,
   });
 
   const nextWrap = document.getElementById(`picker-wrap-${fieldKey}`);
@@ -639,7 +643,9 @@ function makeEmptyDraft({ date, type = '업무공유' } = {}) {
   const defaultRole = roles[0] || '담당자';
   const actorDept = resolveActorDepartment(state.session, state.data);
   const defaultDepartment =
-    actorDept && !canActorViewAllDepartments(state.session, state.data)
+    actorDept &&
+    !canActorViewAllDepartments(state.session, state.data) &&
+    !EXECUTIVE_DEPARTMENTS.includes(actorDept)
       ? actorDept
       : COMMON_DEPARTMENT;
   return {
@@ -681,7 +687,7 @@ function syncDraftFromFormElement() {
   const fd = new FormData(form);
   state.formDraft.date = String(fd.get('date') || state.selectedDate);
   state.formDraft.type = String(fd.get('type') || '업무공유');
-  state.formDraft.department = String(fd.get('department') || COMMON_DEPARTMENT);
+  state.formDraft.department = normalizeTaskDepartment(fd.get('department'));
   state.formDraft.category = String(fd.get('category') || '빈소·의전');
   state.formDraft.priority = String(fd.get('priority') || '보통');
   state.formDraft.status = String(fd.get('status') || '대기');
@@ -938,6 +944,7 @@ function handleClick(e) {
       }
       state.detailTaskId = null;
       const cloned = JSON.parse(JSON.stringify(task));
+      cloned.department = normalizeTaskDepartment(cloned.department);
       cloned.assignees = normalizePeopleList(cloned.assignees, cloned.assignee);
       cloned.verifiers = normalizePeopleList(cloned.verifiers, cloned.verifier);
       state.formDraft = cloned;
@@ -1003,35 +1010,6 @@ function handleClick(e) {
       const cur = normalizePeopleList(state.formDraft[key]);
       if (!cur.some((p) => p.role === role && p.name === name)) {
         state.formDraft[key] = [...cur, { role, name }];
-      }
-      rerenderPeoplePicker(key);
-      break;
-    }
-
-    case 'add-dept-draft-people': {
-      syncDraftFromFormElement();
-      if (!state.formDraft) return;
-      const key = target.dataset.target;
-      const dept = String(target.dataset.dept || '').trim();
-      if ((key !== 'assignees' && key !== 'verifiers') || !dept) return;
-      const members = (state.data.staffRoster || []).filter((s) => s.department === dept);
-      if (members.length === 0) return;
-      const cur = normalizePeopleList(state.formDraft[key]);
-      const allSelected = members.every((m) =>
-        cur.some((p) => p.role === m.role && p.name === m.name)
-      );
-      if (allSelected) {
-        state.formDraft[key] = cur.filter(
-          (p) => !members.some((m) => m.role === p.role && m.name === p.name)
-        );
-      } else {
-        const merged = [...cur];
-        for (const m of members) {
-          if (!merged.some((p) => p.role === m.role && p.name === m.name)) {
-            merged.push({ role: m.role, name: m.name });
-          }
-        }
-        state.formDraft[key] = merged;
       }
       rerenderPeoplePicker(key);
       break;
@@ -1878,6 +1856,12 @@ function handleChange(e) {
     return;
   }
 
+  if (el.id === 'form-task-department') {
+    syncDraftFromFormElement();
+    render();
+    return;
+  }
+
   if (el.id === 'form-task-type') {
     syncDraftFromFormElement();
     if (!state.formDraft) return;
@@ -2215,7 +2199,7 @@ async function handleSubmit(e) {
           ...prev,
           date: d.date,
           type: d.type,
-          department: d.department || COMMON_DEPARTMENT,
+          department: normalizeTaskDepartment(d.department),
           category: d.category,
           priority: d.priority,
           status: d.status,
@@ -2250,7 +2234,7 @@ async function handleSubmit(e) {
         id: createId('task'),
         date: d.date,
         type: d.type,
-        department: d.department || COMMON_DEPARTMENT,
+        department: normalizeTaskDepartment(d.department),
         category: d.category,
         priority: d.priority,
         status: d.status,

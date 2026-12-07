@@ -10,6 +10,7 @@ import {
   getMonthMatrix,
 } from '../src/utils/date.js';
 import {
+  COMMON_DEPARTMENT,
   DEFAULT_DEPARTMENTS,
   addDepartment,
   addRole,
@@ -40,6 +41,7 @@ import {
   normalizeDepartments,
   normalizePeopleList,
   normalizeRoles,
+  normalizeTaskDepartment,
   normalizeTaskTypeConfigs,
   renameDepartment,
   renameRole,
@@ -70,6 +72,7 @@ import {
   deleteAccount,
   updateAccount,
 } from '../src/utils/auth.js';
+import { renderPeopleButtonPicker } from '../src/components/modals.js';
 import { createAppServer } from '../server.js';
 
 test('date helpers compute valid ISO dates and 7-column calendar matrices', () => {
@@ -882,13 +885,25 @@ test('only comment author or admin account can delete a comment', () => {
 
 test('department management CRUD syncs roster, accounts, and tasks', () => {
   const seed = createInitialData();
-  assert.deepEqual(DEFAULT_DEPARTMENTS, ['대표이사', '관리이사', '사무실', '조리부']);
+  assert.equal(COMMON_DEPARTMENT, '진주장례식장');
+  assert.deepEqual(DEFAULT_DEPARTMENTS, ['사무실', '조리부']);
   assert.deepEqual(normalizeDepartments(seed), DEFAULT_DEPARTMENTS);
+  assert.equal(normalizeTaskDepartment(''), '진주장례식장');
+  assert.equal(normalizeTaskDepartment('공통'), '진주장례식장');
+  assert.equal(normalizeTaskDepartment('대표이사'), '진주장례식장');
+  assert.equal(normalizeTaskDepartment('관리이사'), '진주장례식장');
+  assert.equal(normalizeTaskDepartment('사무실'), '사무실');
+  // Legacy executive/common department entries are cleaned from normalized list
+  assert.deepEqual(
+    normalizeDepartments({ departments: ['대표이사', '관리이사', '사무실', '조리부'] }),
+    ['사무실', '조리부']
+  );
 
   const added = addDepartment(seed, '시설관리팀');
   assert.ok(normalizeDepartments(added).includes('시설관리팀'));
-  // Duplicate insert throws
+  // Duplicate or reserved insert throws
   assert.throws(() => addDepartment(added, '시설관리팀'), /이미 등록된 부서/);
+  assert.throws(() => addDepartment(added, '진주장례식장'), /기본 예약 이름/);
 
   const withData = {
     ...added,
@@ -916,7 +931,45 @@ test('department management CRUD syncs roster, accounts, and tasks', () => {
   assert.ok(!deleted.departments.includes('시설부'));
   assert.equal(deleted.staffRoster.find((s) => s.name === '김시설').department, '');
   assert.equal(deleted.accounts.find((a) => a.id === 'acc_fac').department, '');
-  assert.equal(deleted.tasks.find((t) => t.id === 't_fac').department, '공통');
+  assert.equal(deleted.tasks.find((t) => t.id === 't_fac').department, '진주장례식장');
+});
+
+test('renderPeopleButtonPicker shows all departments for 진주장례식장 and only matching staff for each department', () => {
+  const roster = [
+    { role: '대표이사', name: '김은종', department: '' },
+    { role: '상무', name: '김봉준', department: '사무실' },
+    { role: '부장', name: '손현덕', department: '사무실' },
+    { role: '부장', name: '하명자', department: '조리부' },
+    { role: '대리', name: '김숙자', department: '조리부' },
+  ];
+  const opts = {
+    fieldKey: 'verifiers',
+    title: '확인자 *',
+    selectedList: [],
+    roster,
+    roles: ['대표이사', '상무', '부장', '대리'],
+    departments: ['사무실', '조리부'],
+  };
+
+  const allHtml = renderPeopleButtonPicker({ ...opts, selectedDepartment: '진주장례식장' });
+  const mainGridAll = allHtml.split('<details')[0];
+  assert.ok(mainGridAll.includes('김은종'));
+  assert.ok(mainGridAll.includes('김봉준'));
+  assert.ok(mainGridAll.includes('하명자'));
+
+  const officeHtml = renderPeopleButtonPicker({ ...opts, selectedDepartment: '사무실' });
+  const mainGridOffice = officeHtml.split('<details')[0];
+  assert.ok(mainGridOffice.includes('김봉준'));
+  assert.ok(mainGridOffice.includes('손현덕'));
+  assert.ok(!mainGridOffice.includes('하명자'));
+  assert.ok(!mainGridOffice.includes('김은종'));
+
+  const kitchenHtml = renderPeopleButtonPicker({ ...opts, selectedDepartment: '조리부' });
+  const mainGridKitchen = kitchenHtml.split('<details')[0];
+  assert.ok(mainGridKitchen.includes('하명자'));
+  assert.ok(mainGridKitchen.includes('김숙자'));
+  assert.ok(!mainGridKitchen.includes('김봉준'));
+  assert.ok(!mainGridKitchen.includes('손현덕'));
 });
 
 test('department visibility scopes non-executives to checked verifiers/assignees/approvers while executives and admin see all', () => {
