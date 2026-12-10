@@ -66,6 +66,7 @@ import {
   sendRemoteWebPush,
   showSystemNotification,
   subscribeDeviceToWebPush,
+  syncUnconfirmedNotification,
   unlockNotificationAudio,
   unsubscribeDeviceFromWebPush,
 } from './utils/notifications.js';
@@ -180,14 +181,14 @@ const state = {
 
 let toastTimer = null;
 
-function showToast(message, tone = 'info') {
-  state.toast = { message, tone };
+function showToast(message, tone = 'info', { actionLabel = '', action = '', durationMs = 3000 } = {}) {
+  state.toast = { message, tone, actionLabel, action };
   renderToast();
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     state.toast = null;
     renderToast();
-  }, 3000);
+  }, durationMs);
 }
 
 function renderToast() {
@@ -197,7 +198,20 @@ function renderToast() {
     host.innerHTML = '';
     return;
   }
-  host.innerHTML = `<div class="toast toast-${escapeHtml(state.toast.tone)}" role="status">${escapeHtml(state.toast.message)}</div>`;
+  const hasAction = Boolean(state.toast.actionLabel && state.toast.action);
+  host.innerHTML = `
+    <div class="toast toast-${escapeHtml(state.toast.tone)} ${hasAction ? 'has-action' : ''}" role="status">
+      <span class="toast-msg">${escapeHtml(state.toast.message)}</span>
+      ${
+        hasAction
+          ? `<div class="toast-actions">
+              <button type="button" class="toast-action-btn" data-action="${escapeHtml(state.toast.action)}">${escapeHtml(state.toast.actionLabel)}</button>
+              <button type="button" class="toast-close-btn" data-action="dismiss-toast" aria-label="닫기">×</button>
+            </div>`
+          : ''
+      }
+    </div>
+  `;
 }
 
 async function persistData(successMsg = '') {
@@ -271,6 +285,47 @@ function pushNotifications(newItems) {
   }
 }
 
+function syncUnconfirmedAlerts({ showToastBox = false, triggerSystemNotif = false } = {}) {
+  if (!state.session) return false;
+  const unconfirmed = getUnconfirmedTasksForActor(
+    state.data?.tasks || [],
+    state.session,
+    state.data
+  );
+  const synced = syncUnconfirmedNotification(state.notifications, unconfirmed);
+  if (synced.changed) {
+    state.notifications = saveNotifications(synced.notifications);
+  }
+  if (unconfirmed.length === 0) {
+    state.unconfirmedOpen = false;
+    return false;
+  }
+
+  const unseen = unconfirmed.filter((t) => t?.id && !state.dismissedUnconfirmedIds.has(t.id));
+  if (showToastBox && unseen.length > 0) {
+    for (const t of unconfirmed) {
+      if (t?.id) state.dismissedUnconfirmedIds.add(t.id);
+    }
+    const isUrgent = unconfirmed.some((t) => t?.priority === '긴급');
+    showToast(`확인하지 않은 문서가 ${unconfirmed.length}건 있습니다.`, isUrgent ? 'error' : 'info', {
+      actionLabel: '확인하기',
+      action: 'open-unconfirmed-modal',
+      durationMs: 6500,
+    });
+    if (triggerSystemNotif && getBrowserNotificationPermission() === 'granted') {
+      const top = unconfirmed[0];
+      showSystemNotification({
+        title: `확인하지 않은 문서가 있습니다 (${unconfirmed.length}건)`,
+        body: `${top?.title || '업무'} 등 확인 체크가 필요합니다.`,
+        tag: 'jinju-unconfirmed-alert',
+        taskId: top?.id || '',
+      });
+    }
+    return true;
+  }
+  return false;
+}
+
 function dismissCurrentUnconfirmedModal() {
   if (state.unconfirmedOpen && state.session) {
     const current = getUnconfirmedTasksForActor(
@@ -297,13 +352,6 @@ function maybeOpenUnconfirmedModal({ force = false } = {}) {
     return false;
   }
   if (force) {
-    state.unconfirmedOpen = true;
-    return true;
-  }
-  if (state.formDraft || state.detailTaskId || state.settingsOpen || state.notificationsOpen) {
-    return false;
-  }
-  if (unconfirmed.some((t) => t?.id && !state.dismissedUnconfirmedIds.has(t.id))) {
     state.unconfirmedOpen = true;
     return true;
   }
@@ -354,7 +402,7 @@ async function pollRemoteUpdates() {
     if (newNotifs.length > 0) {
       pushNotifications(newNotifs);
     }
-    maybeOpenUnconfirmedModal();
+    syncUnconfirmedAlerts({ showToastBox: true, triggerSystemNotif: false });
     render();
   } catch {
     // Silent retry on next poll interval
@@ -616,13 +664,17 @@ function render() {
           </button>
           <button type="button" class="mtop-btn ${state.view === 'approval' ? 'active' : ''}" data-action="switch-view" data-view="approval">
             ${icon('checkSquare', 'icon-sm')}
-            <span>결재함</span>
-            ${pendingApprovals > 0 ? `<em class="mnav-badge">${pendingApprovals}</em>` : ''}
+            <span class="mtop-text-row">
+              <span>결재함</span>
+              ${pendingApprovals > 0 ? `<em class="mnav-badge">${pendingApprovals}</em>` : ''}
+            </span>
           </button>
           <button type="button" class="mtop-btn ${state.view === 'funeral' ? 'active' : ''}" data-action="switch-view" data-view="funeral">
             ${icon('building', 'icon-sm')}
-            <span>상가현황</span>
-            ${funeralRoomCount > 0 ? `<em class="mnav-badge mnav-badge-info">${funeralRoomCount}</em>` : ''}
+            <span class="mtop-text-row">
+              <span>상가현황</span>
+              ${funeralRoomCount > 0 ? `<em class="mnav-badge mnav-badge-info">${funeralRoomCount}</em>` : ''}
+            </span>
           </button>
           <button type="button" class="mtop-btn mtop-add" data-action="open-create" data-date="${escapeHtml(state.selectedDate)}" aria-label="새 업무 등록">
             ${icon('plus', 'icon-sm')}<span>등록</span>
@@ -1111,10 +1163,19 @@ function handleClick(e) {
       state.detailTaskId = null;
       state.settingsOpen = false;
       state.notificationsOpen = false;
+      state.toast = null;
+      renderToast();
       if (!maybeOpenUnconfirmedModal({ force: true })) {
         showToast('미확인 문서가 없습니다.', 'info');
       }
       render();
+      break;
+    }
+
+    case 'dismiss-toast': {
+      state.toast = null;
+      if (toastTimer) clearTimeout(toastTimer);
+      renderToast();
       break;
     }
 
@@ -1274,6 +1335,10 @@ function handleClick(e) {
         (state.notifications || []).map((n) => (n.id === notifId ? { ...n, read: true } : n))
       );
       state.notificationsOpen = false;
+      if (notifId === 'unconfirmed_alert' && maybeOpenUnconfirmedModal({ force: true })) {
+        render();
+        break;
+      }
       if (taskId && (state.data.tasks || []).some((t) => t.id === taskId)) {
         state.detailTaskId = taskId;
       }
@@ -1385,12 +1450,7 @@ function handleClick(e) {
         const mine = aSum.assignees.find(
           (a) => a.name === (target.dataset.name || actor?.name)
         );
-        if (
-          state.unconfirmedOpen &&
-          getUnconfirmedTasksForActor(state.data.tasks, state.session, state.data).length === 0
-        ) {
-          state.unconfirmedOpen = false;
-        }
+        syncUnconfirmedAlerts({ showToastBox: false });
         render();
         persistData(
           mine?.confirmed
@@ -1421,12 +1481,7 @@ function handleClick(e) {
         const mine = vSum.verifiers.find(
           (v) => v.name === (target.dataset.name || actor?.name)
         );
-        if (
-          state.unconfirmedOpen &&
-          getUnconfirmedTasksForActor(state.data.tasks, state.session, state.data).length === 0
-        ) {
-          state.unconfirmedOpen = false;
-        }
+        syncUnconfirmedAlerts({ showToastBox: false });
         render();
         persistData(
           mine?.confirmed
@@ -2146,10 +2201,13 @@ async function handleSubmit(e) {
       state.currentProfile = { role: account.role, name: account.name };
       saveCurrentProfile(state.currentProfile);
       state.dismissedUnconfirmedIds.clear();
-      maybeOpenUnconfirmedModal();
       render();
       syncDevicePushSubscription();
-      showToast(`${account.role} ${account.name}님 환영합니다.`, 'success');
+      const showedUnconfirmedToast = syncUnconfirmedAlerts({ showToastBox: true, triggerSystemNotif: false });
+      render();
+      if (!showedUnconfirmedToast) {
+        showToast(`${account.role} ${account.name}님 환영합니다.`, 'success');
+      }
     } catch (err) {
       state.loginError = err.message;
       render();
@@ -2748,7 +2806,7 @@ async function bootstrap() {
     }
   }
 
-  maybeOpenUnconfirmedModal();
+  syncUnconfirmedAlerts({ showToastBox: true, triggerSystemNotif: false });
   render();
   if (state.session) {
     syncDevicePushSubscription();

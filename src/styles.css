@@ -114,6 +114,7 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -121,6 +122,7 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1 1 120px;
   min-width: 0;
 }
 
@@ -173,8 +175,11 @@ button {
 .header-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 6px;
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 
 .sync-pill {
@@ -534,7 +539,7 @@ button {
 
 .filter-selects {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -1029,7 +1034,9 @@ button {
 .task-meta-right {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
+  max-width: 100%;
 }
 
 .btn-approve-quick {
@@ -1182,6 +1189,7 @@ button {
 
 .panel-header-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -1302,18 +1310,20 @@ button {
   margin: 0;
 }
 
-/* Mobile Top Navigation (never obscured by Android bottom system buttons) */
+/* Mobile Top Navigation (wraps cleanly even at Android Large Font sizes) */
 .mobile-top-nav {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  padding: 4px 4px;
-  gap: 3px;
+  display: flex;
+  flex-wrap: wrap;
+  padding: 5px 6px;
+  gap: 4px;
 }
 
 .mtop-btn {
   position: relative;
+  flex: 1 1 auto;
+  min-width: max-content;
   border: none;
   background: transparent;
   color: var(--text-sub);
@@ -1321,13 +1331,20 @@ button {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  padding: 5px 1px;
+  gap: 3px;
+  padding: 6px 8px;
   border-radius: 9px;
-  font-size: 0.7rem;
+  font-size: 0.72rem;
   font-weight: 600;
   min-height: 44px;
   white-space: nowrap;
+}
+
+.mtop-text-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
 }
 
 .mtop-btn.active {
@@ -1343,15 +1360,16 @@ button {
 }
 
 .mnav-badge {
-  position: absolute;
-  top: 2px;
-  right: 4px;
+  position: static;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: #dc2626;
   color: #ffffff;
   font-style: normal;
-  font-size: 0.62rem;
+  font-size: 0.64rem;
   font-weight: 700;
-  padding: 0 4px;
+  padding: 0 5px;
   border-radius: 999px;
   line-height: 1.35;
 }
@@ -2004,6 +2022,48 @@ button {
   font-weight: 600;
   text-align: center;
   box-shadow: var(--shadow-md);
+  pointer-events: auto;
+}
+.toast.has-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+}
+.toast-msg {
+  flex: 1;
+  min-width: 0;
+  word-break: keep-all;
+}
+.toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.toast-action-btn {
+  border: none;
+  background: #ffffff;
+  color: #172033;
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.toast-close-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-radius: 7px;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.85rem;
+  line-height: 1;
 }
 .toast-success {
   background: #065f46;
@@ -2559,6 +2619,7 @@ button {
   .desktop-nav {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 6px;
   }
 

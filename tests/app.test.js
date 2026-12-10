@@ -65,6 +65,7 @@ import {
   diffTasksForNotifications,
   isCapacitorNative,
   requestBrowserNotificationPermissionDetailed,
+  syncUnconfirmedNotification,
 } from '../src/utils/notifications.js';
 import { createInitialData } from '../src/utils/seed.js';
 import {
@@ -1259,4 +1260,32 @@ test('monthly view orders dates and tasks newest-first', () => {
   assert.ok(idxLate !== -1 && idxEarly !== -1 && idxOld !== -1);
   assert.ok(idxLate < idxEarly);
   assert.ok(idxEarly < idxOld);
+});
+
+test('syncUnconfirmedNotification maintains unconfirmed document alert entry in notifications', () => {
+  const existing = [{ id: 'n_1', kind: 'info', title: '기존 알림', read: true }];
+  const unconfirmed = [
+    { id: 't_1', title: '식자재 점검', priority: '보통', createdAt: '2026-12-10T01:00:00.000Z' },
+    { id: 't_2', title: '빈소 긴급 요청', priority: '긴급', createdAt: '2026-12-10T02:00:00.000Z' },
+  ];
+
+  const added = syncUnconfirmedNotification(existing, unconfirmed);
+  assert.equal(added.changed, true);
+  assert.equal(added.notifications[0].id, 'unconfirmed_alert');
+  assert.equal(added.notifications[0].read, false);
+  assert.match(added.notifications[0].title, /확인하지 않은 문서가 있습니다 \(2건\)/);
+
+  // Marking as read stays read while unconfirmed set is unchanged
+  const markedRead = added.notifications.map((n) =>
+    n.id === 'unconfirmed_alert' ? { ...n, read: true } : n
+  );
+  const unchanged = syncUnconfirmedNotification(markedRead, unconfirmed);
+  assert.equal(unchanged.changed, false);
+  assert.equal(unchanged.notifications[0].read, true);
+
+  // Once all confirmed, unconfirmed_alert is removed cleanly
+  const cleared = syncUnconfirmedNotification(unchanged.notifications, []);
+  assert.equal(cleared.changed, true);
+  assert.equal(cleared.notifications.length, 1);
+  assert.equal(cleared.notifications[0].id, 'n_1');
 });
