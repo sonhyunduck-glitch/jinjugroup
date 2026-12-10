@@ -1344,3 +1344,38 @@ export function canActorViewTask(task, actor, data) {
 export function filterTasksForActor(tasks, actor, data) {
   return (tasks || []).filter((t) => canActorViewTask(t, actor, data));
 }
+
+export function sortTasksNewestFirst(tasks) {
+  return [...(tasks || [])].sort((a, b) => {
+    const dA = String(a?.date || '');
+    const dB = String(b?.date || '');
+    if (dA !== dB) return dB.localeCompare(dA);
+    const tA = String(a?.createdAt || a?.updatedAt || '');
+    const tB = String(b?.createdAt || b?.updatedAt || '');
+    if (tA !== tB) return tB.localeCompare(tA);
+    return String(b?.id || '').localeCompare(String(a?.id || ''));
+  });
+}
+
+export function getActorUnconfirmedStatus(task, actor) {
+  if (!task || !actor) {
+    return { assignee: null, verifier: null, hasUnconfirmed: false };
+  }
+  const assignee =
+    normalizeAssignees(task).find((a) => !a.confirmed && canActorMatchPerson(a, actor)) || null;
+  const verifier =
+    normalizeVerifiers(task).find((v) => !v.confirmed && canActorConfirmVerifier(v, actor)) || null;
+  return {
+    assignee,
+    verifier,
+    hasUnconfirmed: Boolean(assignee || verifier),
+  };
+}
+
+export function getUnconfirmedTasksForActor(tasks, actor, data) {
+  if (!actor) return [];
+  const list = (tasks || []).filter(
+    (t) => canActorViewTask(t, actor, data) && getActorUnconfirmedStatus(t, actor).hasUnconfirmed
+  );
+  return sortTasksNewestFirst(list);
+}

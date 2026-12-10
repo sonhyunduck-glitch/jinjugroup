@@ -10,6 +10,7 @@ import {
   renderSettingsModal,
   renderTaskDetailModal,
   renderTaskFormModal,
+  renderUnconfirmedTasksModal,
 } from './components/modals.js';
 import {
   renderApprovalQueueView,
@@ -94,6 +95,7 @@ import {
   getApprovalSummary,
   getAssigneeSummary,
   getTaskTypeConfig,
+  getUnconfirmedTasksForActor,
   getVerificationSummary,
   normalizeAssignees,
   normalizeDepartments,
@@ -147,6 +149,8 @@ const state = {
   settingsOpen: false,
   settingsTab: 'accounts',
   notificationsOpen: false,
+  unconfirmedOpen: false,
+  dismissedUnconfirmedIds: new Set(),
   notifications: loadNotifications(),
   notifPrefs: loadNotificationPrefs(),
   notifPermission: getBrowserNotificationPermission(),
@@ -267,6 +271,45 @@ function pushNotifications(newItems) {
   }
 }
 
+function dismissCurrentUnconfirmedModal() {
+  if (state.unconfirmedOpen && state.session) {
+    const current = getUnconfirmedTasksForActor(
+      state.data?.tasks || [],
+      state.session,
+      state.data
+    );
+    for (const t of current) {
+      if (t?.id) state.dismissedUnconfirmedIds.add(t.id);
+    }
+  }
+  state.unconfirmedOpen = false;
+}
+
+function maybeOpenUnconfirmedModal({ force = false } = {}) {
+  if (!state.session) return false;
+  const unconfirmed = getUnconfirmedTasksForActor(
+    state.data?.tasks || [],
+    state.session,
+    state.data
+  );
+  if (unconfirmed.length === 0) {
+    state.unconfirmedOpen = false;
+    return false;
+  }
+  if (force) {
+    state.unconfirmedOpen = true;
+    return true;
+  }
+  if (state.formDraft || state.detailTaskId || state.settingsOpen || state.notificationsOpen) {
+    return false;
+  }
+  if (unconfirmed.some((t) => t?.id && !state.dismissedUnconfirmedIds.has(t.id))) {
+    state.unconfirmedOpen = true;
+    return true;
+  }
+  return false;
+}
+
 let pollInFlight = false;
 async function pollRemoteUpdates() {
   if (pollInFlight || !state.session || state.syncStatus === 'saving') return;
@@ -311,6 +354,7 @@ async function pollRemoteUpdates() {
     if (newNotifs.length > 0) {
       pushNotifications(newNotifs);
     }
+    maybeOpenUnconfirmedModal();
     render();
   } catch {
     // Silent retry on next poll interval
@@ -595,6 +639,7 @@ function render() {
     ${renderTaskDetailModal(state)}
     ${renderSettingsModal(state)}
     ${renderNotificationsModal(state)}
+    ${renderUnconfirmedTasksModal(state)}
     <div id="toast-container" aria-live="polite"></div>
   `;
 
@@ -930,6 +975,8 @@ function handleClick(e) {
     case 'open-create': {
       state.detailTaskId = null;
       state.settingsOpen = false;
+      state.notificationsOpen = false;
+      dismissCurrentUnconfirmedModal();
       state.formDraft = makeEmptyDraft({ date: target.dataset.date || state.selectedDate });
       render();
       break;
@@ -938,6 +985,8 @@ function handleClick(e) {
     case 'open-create-directive': {
       state.detailTaskId = null;
       state.settingsOpen = false;
+      state.notificationsOpen = false;
+      dismissCurrentUnconfirmedModal();
       state.formDraft = makeEmptyDraft({ date: state.selectedDate, type: '지시사항' });
       render();
       break;
@@ -1036,6 +1085,8 @@ function handleClick(e) {
     case 'open-detail': {
       state.formDraft = null;
       state.settingsOpen = false;
+      state.notificationsOpen = false;
+      dismissCurrentUnconfirmedModal();
       state.detailTaskId = target.dataset.id;
       render();
       break;
@@ -1047,9 +1098,22 @@ function handleClick(e) {
       state.detailTaskId = null;
       state.settingsOpen = false;
       state.notificationsOpen = false;
+      dismissCurrentUnconfirmedModal();
       state.editingRole = null;
       state.editingStaffId = null;
       state.editingAccountId = null;
+      render();
+      break;
+    }
+
+    case 'open-unconfirmed-modal': {
+      state.formDraft = null;
+      state.detailTaskId = null;
+      state.settingsOpen = false;
+      state.notificationsOpen = false;
+      if (!maybeOpenUnconfirmedModal({ force: true })) {
+        showToast('미확인 문서가 없습니다.', 'info');
+      }
       render();
       break;
     }
@@ -1058,6 +1122,7 @@ function handleClick(e) {
       state.formDraft = null;
       state.detailTaskId = null;
       state.settingsOpen = false;
+      dismissCurrentUnconfirmedModal();
       state.notificationsOpen = true;
       state.notifRequestNote = '';
       refreshEffectiveNotifPermission().then(() => render());
@@ -1229,6 +1294,8 @@ function handleClick(e) {
       state.detailTaskId = null;
       state.settingsOpen = false;
       state.notificationsOpen = false;
+      state.unconfirmedOpen = false;
+      state.dismissedUnconfirmedIds.clear();
       state.editingRole = null;
       state.editingStaffId = null;
       state.editingAccountId = null;
@@ -1318,6 +1385,12 @@ function handleClick(e) {
         const mine = aSum.assignees.find(
           (a) => a.name === (target.dataset.name || actor?.name)
         );
+        if (
+          state.unconfirmedOpen &&
+          getUnconfirmedTasksForActor(state.data.tasks, state.session, state.data).length === 0
+        ) {
+          state.unconfirmedOpen = false;
+        }
         render();
         persistData(
           mine?.confirmed
@@ -1348,6 +1421,12 @@ function handleClick(e) {
         const mine = vSum.verifiers.find(
           (v) => v.name === (target.dataset.name || actor?.name)
         );
+        if (
+          state.unconfirmedOpen &&
+          getUnconfirmedTasksForActor(state.data.tasks, state.session, state.data).length === 0
+        ) {
+          state.unconfirmedOpen = false;
+        }
         render();
         persistData(
           mine?.confirmed
@@ -1577,6 +1656,8 @@ function handleClick(e) {
       state.formDraft = null;
       state.stashedDraft = null;
       state.detailTaskId = null;
+      state.notificationsOpen = false;
+      dismissCurrentUnconfirmedModal();
       state.settingsOpen = true;
       state.settingsTab = target.dataset.tab || (state.session?.isAdmin ? 'accounts' : 'profile');
       state.notifRequestNote = '';
@@ -2064,6 +2145,8 @@ async function handleSubmit(e) {
       saveSession(account, { autoLogin });
       state.currentProfile = { role: account.role, name: account.name };
       saveCurrentProfile(state.currentProfile);
+      state.dismissedUnconfirmedIds.clear();
+      maybeOpenUnconfirmedModal();
       render();
       syncDevicePushSubscription();
       showToast(`${account.role} ${account.name}님 환영합니다.`, 'success');
@@ -2524,12 +2607,17 @@ async function bootstrap() {
   document.addEventListener('keydown', (e) => {
     if (
       e.key === 'Escape' &&
-      (state.formDraft || state.detailTaskId || state.settingsOpen || state.notificationsOpen)
+      (state.formDraft ||
+        state.detailTaskId ||
+        state.settingsOpen ||
+        state.notificationsOpen ||
+        state.unconfirmedOpen)
     ) {
       state.formDraft = null;
       state.detailTaskId = null;
       state.settingsOpen = false;
       state.notificationsOpen = false;
+      dismissCurrentUnconfirmedModal();
       render();
     }
   });
@@ -2574,12 +2662,19 @@ async function bootstrap() {
     const appPlugin = getCapacitorAppPlugin();
     if (appPlugin?.addListener) {
       appPlugin.addListener('backButton', ({ canGoBack }) => {
-        if (state.formDraft || state.detailTaskId || state.settingsOpen || state.notificationsOpen) {
+        if (
+          state.formDraft ||
+          state.detailTaskId ||
+          state.settingsOpen ||
+          state.notificationsOpen ||
+          state.unconfirmedOpen
+        ) {
           state.formDraft = null;
           state.stashedDraft = null;
           state.detailTaskId = null;
           state.settingsOpen = false;
           state.notificationsOpen = false;
+          dismissCurrentUnconfirmedModal();
           render();
           return;
         }
@@ -2653,6 +2748,7 @@ async function bootstrap() {
     }
   }
 
+  maybeOpenUnconfirmedModal();
   render();
   if (state.session) {
     syncDevicePushSubscription();
