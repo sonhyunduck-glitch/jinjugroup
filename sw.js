@@ -4,7 +4,7 @@
  * - 백그라운드 Web Push 수신 (앱이 완전히 닫혀 있어도 OS 알림·소리·진동 표시)
  */
 
-const CACHE_NAME = 'jinju-pwa-v18';
+const CACHE_NAME = 'jinju-pwa-v19';
 const APP_SHELL_URLS = [
   './',
   './index.html',

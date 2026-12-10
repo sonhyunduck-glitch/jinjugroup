@@ -25,20 +25,66 @@ function getActorLabel(session) {
 }
 
 export function createNotificationItem({
+  id = createId('notif'),
   kind = 'info',
   title,
   body,
   taskId = '',
+  sig = '',
   createdAt = new Date().toISOString(),
 }) {
   return {
-    id: createId('notif'),
+    id,
     kind, // 'urgent' | 'approval' | 'comment' | 'info'
     title,
     body,
     taskId,
+    ...(sig ? { sig } : {}),
     read: false,
     createdAt,
+  };
+}
+
+export function syncUnconfirmedNotification(notifications = [], unconfirmedTasks = []) {
+  const list = Array.isArray(notifications) ? notifications : [];
+  const rest = list.filter((n) => n && n.id !== 'unconfirmed_alert');
+  if (!Array.isArray(unconfirmedTasks) || unconfirmedTasks.length === 0) {
+    return {
+      notifications: rest,
+      changed: rest.length !== list.length,
+      isNewOrUpdated: false,
+      sig: '',
+    };
+  }
+
+  const prev = list.find((n) => n && n.id === 'unconfirmed_alert');
+  const sig = unconfirmedTasks.map((t) => t.id).sort().join(',');
+  const top = unconfirmedTasks[0];
+  const sampleTitles = unconfirmedTasks
+    .slice(0, 2)
+    .map((t) => String(t?.title || '업무').trim())
+    .join(', ');
+  const extraCount = unconfirmedTasks.length > 2 ? ` 외 ${unconfirmedTasks.length - 2}건` : '';
+  const hasSameSig = Boolean(prev && prev.sig === sig);
+
+  const item = {
+    id: 'unconfirmed_alert',
+    kind: unconfirmedTasks.some((t) => t?.priority === '긴급') ? 'urgent' : 'approval',
+    title: `확인하지 않은 문서가 있습니다 (${unconfirmedTasks.length}건)`,
+    body: `${sampleTitles}${extraCount} · 눌러서 바로 확인하세요.`,
+    taskId: String(top?.id || ''),
+    sig,
+    read: hasSameSig ? Boolean(prev.read) : false,
+    createdAt: hasSameSig
+      ? prev.createdAt
+      : top?.createdAt || top?.updatedAt || new Date().toISOString(),
+  };
+
+  return {
+    notifications: [item, ...rest],
+    changed: !hasSameSig || rest.length + 1 !== list.length,
+    isNewOrUpdated: !hasSameSig,
+    sig,
   };
 }
 
