@@ -2308,6 +2308,74 @@ button {
   font-size: 0.74rem;
 }
 
+.unconfirmed-alert-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  font-size: 0.86rem;
+}
+
+.unconfirmed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.unconfirmed-item {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid #2563eb;
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.unconfirmed-item.is-urgent {
+  border-left-color: #dc2626;
+  background: #fff5f5;
+}
+
+.unconfirmed-item-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.unconfirmed-item-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.unconfirmed-item-title:hover {
+  text-decoration: underline;
+}
+
+.unconfirmed-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--text-sub);
+}
+
+.unconfirmed-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
 /* Read-only author & button-based staff picker */
 .author-readonly-box {
   display: flex;

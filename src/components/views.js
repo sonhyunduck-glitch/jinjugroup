@@ -31,6 +31,7 @@ import {
   getVerificationSummary,
   normalizeDepartments,
   normalizeTaskDepartment,
+  sortTasksNewestFirst,
   summarizeTasks,
 } from '../utils/taskLogic.js';
 
@@ -454,7 +455,7 @@ function renderMonthlyGroupedList(state, monthFilteredAll, prefix) {
     grouped.set(state.selectedDate, []);
   }
 
-  const dates = Array.from(grouped.keys()).sort((a, b) => a.localeCompare(b));
+  const dates = Array.from(grouped.keys()).sort((a, b) => b.localeCompare(a));
   if (dates.length === 0) {
     return `<div class="empty-state compact"><p>${state.selectedMonth}월에 등록된 업무가 없습니다.</p></div>`;
   }
@@ -463,7 +464,7 @@ function renderMonthlyGroupedList(state, monthFilteredAll, prefix) {
     <div class="month-grouped-list">
       ${dates
         .map((date) => {
-          const dayTasks = grouped.get(date) || [];
+          const dayTasks = sortTasksNewestFirst(grouped.get(date) || []);
           const isFocused = date === state.selectedDate;
           const isToday = date === state.todayISO;
           return `

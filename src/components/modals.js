@@ -21,8 +21,10 @@ import {
   getApprovalSummary,
   getApprovalTemplates,
   getAssigneeSummary,
+  getActorUnconfirmedStatus,
   getTaskTypeConfig,
   getTaskTypes,
+  getUnconfirmedTasksForActor,
   getVerificationSummary,
   normalizeDepartments,
   normalizePeopleList,
@@ -1560,6 +1562,9 @@ function renderNotificationControlsCard(state, { inSettings = false } = {}) {
 export function renderNotificationsModal(state) {
   if (!state.notificationsOpen) return '';
   const list = state.notifications || [];
+  const unconfirmedCount = state.session
+    ? getUnconfirmedTasksForActor(state.data?.tasks || [], state.session, state.data).length
+    : 0;
 
   return `
     <div class="modal-backdrop" data-action="close-modal">
@@ -1570,6 +1575,14 @@ export function renderNotificationsModal(state) {
         </div>
 
         <div class="modal-body form-stack">
+          ${
+            unconfirmedCount > 0
+              ? `<div class="unconfirmed-alert-banner">
+                  <span>아직 확인하지 않은 문서가 <strong>${unconfirmedCount}건</strong> 있습니다.</span>
+                  <button type="button" class="btn-primary btn-sm" data-action="open-unconfirmed-modal">미확인 문서 보기</button>
+                </div>`
+              : ''
+          }
           ${renderNotificationControlsCard(state, { inSettings: false })}
 
           <section class="settings-card">
@@ -1611,6 +1624,90 @@ export function renderNotificationsModal(state) {
               }
             </div>
           </section>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderUnconfirmedTasksModal(state) {
+  if (!state.unconfirmedOpen || !state.session) return '';
+  const unconfirmed = getUnconfirmedTasksForActor(
+    state.data?.tasks || [],
+    state.session,
+    state.data
+  );
+  if (unconfirmed.length === 0) return '';
+
+  return `
+    <div class="modal-backdrop" data-action="close-modal">
+      <div class="modal-dialog modal-lg" role="dialog" aria-modal="true" aria-labelledby="unconfirmed-title">
+        <div class="modal-header">
+          <h2 id="unconfirmed-title">미확인 문서 안내 (${unconfirmed.length}건)</h2>
+          <button type="button" class="icon-btn" data-action="close-modal" aria-label="닫기">${icon('close', 'icon-sm')}</button>
+        </div>
+
+        <div class="modal-body form-stack">
+          <p class="muted">본인이 <strong>담당자</strong> 또는 <strong>확인자</strong>로 지정되었으나 아직 확인 체크하지 않은 문서입니다.</p>
+          <div class="unconfirmed-list">
+            ${unconfirmed
+              .map((task) => {
+                const { assignee, verifier } = getActorUnconfirmedStatus(task, state.session);
+                const authorText = `${task.author?.role || ''} ${task.author?.name || ''}`.trim() || '작성자';
+                const deptLabel = normalizeTaskDepartment(task.department);
+                return `
+                  <div class="unconfirmed-item ${task.priority === '긴급' ? 'is-urgent' : ''}">
+                    <div class="unconfirmed-item-badges">
+                      <span class="badge">${escapeHtml(task.type || '업무공유')}</span>
+                      <span class="badge badge-dept">${escapeHtml(deptLabel)}</span>
+                      <span class="badge badge-date">${escapeHtml(formatDateDisplay(task.date))}</span>
+                      ${task.priority === '긴급' ? '<span class="badge prio-urgent">긴급</span>' : ''}
+                    </div>
+                    <strong class="unconfirmed-item-title" data-action="open-detail" data-id="${escapeHtml(task.id)}">${escapeHtml(task.title)}</strong>
+                    <div class="unconfirmed-item-meta">
+                      <span>작성: ${escapeHtml(authorText)}</span>
+                      ${task.location ? `<span>· 장소: ${escapeHtml(task.location)}</span>` : ''}
+                    </div>
+                    <div class="unconfirmed-item-actions">
+                      ${
+                        assignee
+                          ? `<button
+                              type="button"
+                              class="btn-secondary btn-sm"
+                              data-action="toggle-assignee-confirm"
+                              data-id="${escapeHtml(task.id)}"
+                              data-role="${escapeHtml(assignee.role)}"
+                              data-name="${escapeHtml(assignee.name)}"
+                            >담당 확인체크</button>`
+                          : ''
+                      }
+                      ${
+                        verifier
+                          ? `<button
+                              type="button"
+                              class="btn-primary btn-sm"
+                              data-action="toggle-confirm"
+                              data-id="${escapeHtml(task.id)}"
+                              data-role="${escapeHtml(verifier.role)}"
+                              data-name="${escapeHtml(verifier.name)}"
+                            >확인자 확인체크</button>`
+                          : ''
+                      }
+                      <button
+                        type="button"
+                        class="btn-secondary btn-sm"
+                        data-action="open-detail"
+                        data-id="${escapeHtml(task.id)}"
+                      >문서 보기</button>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn-secondary" data-action="close-modal">나중에 확인</button>
+          </div>
         </div>
       </div>
     </div>

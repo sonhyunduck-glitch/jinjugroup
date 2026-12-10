@@ -37,6 +37,7 @@ import {
   getAssigneeSummary,
   getTaskTypeConfig,
   getTaskTypes,
+  getUnconfirmedTasksForActor,
   getVerificationSummary,
   normalizeDepartments,
   normalizePeopleList,
@@ -47,6 +48,7 @@ import {
   renameRole,
   resubmitApprovalLine,
   sortApprovalStepsByRole,
+  sortTasksNewestFirst,
   summarizePeopleList,
   toggleAssigneeConfirmation,
   togglePersonInList,
@@ -72,8 +74,8 @@ import {
   deleteAccount,
   updateAccount,
 } from '../src/utils/auth.js';
-import { renderPeopleButtonPicker } from '../src/components/modals.js';
-import { renderTaskCard } from '../src/components/views.js';
+import { renderPeopleButtonPicker, renderUnconfirmedTasksModal } from '../src/components/modals.js';
+import { renderMonthlyView, renderTaskCard } from '../src/components/views.js';
 import { createAppServer } from '../server.js';
 
 test('date helpers compute valid ISO dates and 7-column calendar matrices', () => {
@@ -1125,4 +1127,136 @@ test('diffTasksForNotifications and urgent create push respect checked verifiers
   assert.ok(targetNames.includes('이사무'));
   assert.ok(!targetNames.includes('한사무'));
   assert.ok(!targetNames.includes('강조리'));
+});
+
+test('getUnconfirmedTasksForActor and renderUnconfirmedTasksModal surface unconfirmed verifier/assignee tasks', () => {
+  const data = {
+    departments: [...DEFAULT_DEPARTMENTS],
+    staffRoster: [
+      { role: '과장', name: '김정민', department: '사무실' },
+      { role: '부장', name: '손현덕', department: '사무실' },
+    ],
+    accounts: [],
+    tasks: [
+      {
+        id: 't_old_unconfirmed',
+        date: '2026-12-08',
+        createdAt: '2026-12-08T09:00:00.000Z',
+        title: '이전 미확인 문서',
+        department: '사무실',
+        type: '업무공유',
+        priority: '보통',
+        author: { role: '부장', name: '손현덕' },
+        verifiers: [{ role: '과장', name: '김정민', confirmed: false }],
+      },
+      {
+        id: 't_already_confirmed',
+        date: '2026-12-09',
+        createdAt: '2026-12-09T09:00:00.000Z',
+        title: '이미 확인한 문서',
+        department: '사무실',
+        type: '업무공유',
+        priority: '보통',
+        author: { role: '부장', name: '손현덕' },
+        verifiers: [{ role: '과장', name: '김정민', confirmed: true }],
+      },
+      {
+        id: 't_new_assignee_unconfirmed',
+        date: '2026-12-10',
+        createdAt: '2026-12-10T08:00:00.000Z',
+        title: '최신 담당 미확인 문서',
+        department: '사무실',
+        type: '지시사항',
+        priority: '긴급',
+        author: { role: '부장', name: '손현덕' },
+        assignees: [{ role: '과장', name: '김정민', confirmed: false }],
+      },
+    ],
+  };
+
+  const session = { role: '과장', name: '김정민', department: '사무실', isAdmin: false };
+  const unconfirmed = getUnconfirmedTasksForActor(data.tasks, session, data);
+  assert.deepEqual(
+    unconfirmed.map((t) => t.id),
+    ['t_new_assignee_unconfirmed', 't_old_unconfirmed']
+  );
+
+  const modalHtml = renderUnconfirmedTasksModal({
+    unconfirmedOpen: true,
+    session,
+    data,
+  });
+  assert.ok(modalHtml.includes('미확인 문서 안내 (2건)'));
+  assert.ok(modalHtml.includes('최신 담당 미확인 문서'));
+  assert.ok(modalHtml.includes('이전 미확인 문서'));
+  assert.ok(!modalHtml.includes('이미 확인한 문서'));
+  assert.ok(modalHtml.includes('data-action="toggle-assignee-confirm"'));
+  assert.ok(modalHtml.includes('data-action="toggle-confirm"'));
+
+  const closedHtml = renderUnconfirmedTasksModal({ unconfirmedOpen: false, session, data });
+  assert.equal(closedHtml, '');
+});
+
+test('monthly view orders dates and tasks newest-first', () => {
+  const tasks = [
+    {
+      id: 'm_01',
+      date: '2026-12-01',
+      createdAt: '2026-12-01T08:00:00.000Z',
+      title: '12월 1일 문서',
+      department: '진주장례식장',
+      type: '업무공유',
+      category: '빈소·의전',
+      priority: '보통',
+      status: '대기',
+      author: { role: '관리자', name: '관리자' },
+    },
+    {
+      id: 'm_10_early',
+      date: '2026-12-10',
+      createdAt: '2026-12-10T07:00:00.000Z',
+      title: '12월 10일 오전 문서',
+      department: '진주장례식장',
+      type: '업무공유',
+      category: '빈소·의전',
+      priority: '보통',
+      status: '대기',
+      author: { role: '관리자', name: '관리자' },
+    },
+    {
+      id: 'm_10_late',
+      date: '2026-12-10',
+      createdAt: '2026-12-10T11:00:00.000Z',
+      title: '12월 10일 최신 문서',
+      department: '진주장례식장',
+      type: '업무공유',
+      category: '빈소·의전',
+      priority: '보통',
+      status: '대기',
+      author: { role: '관리자', name: '관리자' },
+    },
+  ];
+
+  assert.deepEqual(
+    sortTasksNewestFirst(tasks).map((t) => t.id),
+    ['m_10_late', 'm_10_early', 'm_01']
+  );
+
+  const monthlyHtml = renderMonthlyView({
+    selectedYear: 2026,
+    selectedMonth: 12,
+    selectedDate: '2026-12-10',
+    todayISO: '2026-12-10',
+    monthlySubMode: 'list',
+    filters: { search: '', department: '전체', type: '전체', category: '전체', status: '전체' },
+    session: { role: '관리자', name: '관리자', isAdmin: true },
+    data: { departments: [...DEFAULT_DEPARTMENTS], tasks },
+  });
+
+  const idxLate = monthlyHtml.indexOf('12월 10일 최신 문서');
+  const idxEarly = monthlyHtml.indexOf('12월 10일 오전 문서');
+  const idxOld = monthlyHtml.indexOf('12월 1일 문서');
+  assert.ok(idxLate !== -1 && idxEarly !== -1 && idxOld !== -1);
+  assert.ok(idxLate < idxEarly);
+  assert.ok(idxEarly < idxOld);
 });
