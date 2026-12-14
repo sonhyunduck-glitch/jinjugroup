@@ -1291,7 +1291,7 @@ test('syncUnconfirmedNotification maintains unconfirmed document alert entry in 
   assert.equal(cleared.notifications[0].id, 'n_1');
 });
 
-test('buildFuneralRoomPeopleDefaults assigns all kitchen + non-bujang office (excluding author) and verifies with office bujang + director', () => {
+test('buildFuneralRoomPeopleDefaults assigns all kitchen + non-bujang office (excluding author) and verifies with office sangmu + director', () => {
   const roster = [
     { role: '대표이사', name: '김은종', department: '' },
     { role: '관리이사', name: '박성율', department: '' },
@@ -1313,7 +1313,7 @@ test('buildFuneralRoomPeopleDefaults assigns all kitchen + non-bujang office (ex
   );
   assert.deepEqual(
     officeAuthorRes.verifiers.map((p) => p.name),
-    ['박성율', '하준봉', '손현덕']
+    ['박성율', '김봉준']
   );
 
   // Author is [조리부]대리 정선애 (조리부)
@@ -1324,6 +1324,6 @@ test('buildFuneralRoomPeopleDefaults assigns all kitchen + non-bujang office (ex
   );
   assert.deepEqual(
     kitchenAuthorRes.verifiers.map((p) => p.name),
-    ['박성율', '하준봉', '손현덕']
+    ['박성율', '김봉준']
   );
 });
