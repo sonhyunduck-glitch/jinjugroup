@@ -1383,7 +1383,7 @@ export function getUnconfirmedTasksForActor(tasks, actor, data) {
 /**
  * 상가현황 -> '이 빈소 업무 등록' 기본 인원 자동 지정
  * - 담당자(수행자): 주방(조리부) 전직원 + 사무실 직원 (사무실 부장, 작성자 제외)
- * - 확인자: 사무실 부장, 관리이사
+ * - 확인자: 사무실 상무, 관리이사
  */
 export function buildFuneralRoomPeopleDefaults(staffRoster = [], author = null) {
   const assignees = [];
@@ -1401,6 +1401,7 @@ export function buildFuneralRoomPeopleDefaults(staffRoster = [], author = null) 
     const isKitchen = dept === '조리부' || role.includes('조리부');
     const isOffice = dept === '사무실';
     const isOfficeBujang = isOffice && role === '부장';
+    const isOfficeSangmu = isOffice && role === '상무';
     const isManagingDirector = role === '관리이사';
 
     if (
@@ -1412,7 +1413,7 @@ export function buildFuneralRoomPeopleDefaults(staffRoster = [], author = null) 
       assignees.push({ role, name });
     }
 
-    if ((isOfficeBujang || isManagingDirector) && !seenV.has(key)) {
+    if ((isOfficeSangmu || isManagingDirector) && !seenV.has(key)) {
       seenV.add(key);
       verifiers.push({ role, name });
     }
