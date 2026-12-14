@@ -76,7 +76,7 @@ import {
   deleteAccount,
   updateAccount,
 } from '../src/utils/auth.js';
-import { renderPeopleButtonPicker, renderUnconfirmedTasksModal } from '../src/components/modals.js';
+import { renderPeopleButtonPicker, renderTaskFormModal, renderUnconfirmedTasksModal } from '../src/components/modals.js';
 import { renderMonthlyView, renderTaskCard } from '../src/components/views.js';
 import { createAppServer } from '../server.js';
 
@@ -1326,4 +1326,30 @@ test('buildFuneralRoomPeopleDefaults assigns all kitchen + non-bujang office (ex
     kitchenAuthorRes.verifiers.map((p) => p.name),
     ['박성율', '김봉준']
   );
+
+  // Rendered task form modal shows selected chips cleanly (no empty notice)
+  const formHtml = renderTaskFormModal({
+    session: { role: '과장', name: '김정민', isAdmin: false },
+    data: { staffRoster: roster, roles: ['대표이사', '관리이사', '상무', '부장', '과장', '대리'], departments: ['사무실', '조리부'], taskTypeConfigs: [] },
+    formDraft: {
+      id: null,
+      date: '2026-12-14',
+      type: '업무공유',
+      department: '진주장례식장',
+      category: '빈소·의전',
+      priority: '보통',
+      status: '대기',
+      location: '2층2호실',
+      title: '[2층2호실] ',
+      content: '',
+      author: { role: '과장', name: '김정민' },
+      assignees: officeAuthorRes.assignees,
+      verifiers: officeAuthorRes.verifiers,
+      useApprovalLine: false,
+      approvalLine: [],
+    },
+  });
+  assert.ok(formHtml.includes('5명 선택됨'));
+  assert.ok(formHtml.includes('2명 선택됨'));
+  assert.ok(!formHtml.includes('선택된 인원이 없습니다.'));
 });
