@@ -18,6 +18,7 @@ import {
   applyApprovalAction,
   buildApprovalStepsFromTemplate,
   buildDefaultApprovalLineForType,
+  buildFuneralRoomPeopleDefaults,
   buildYearlyBreakdown,
   canActorActOnApprovalStep,
   canActorConfirmVerifier,
@@ -1288,4 +1289,41 @@ test('syncUnconfirmedNotification maintains unconfirmed document alert entry in 
   assert.equal(cleared.changed, true);
   assert.equal(cleared.notifications.length, 1);
   assert.equal(cleared.notifications[0].id, 'n_1');
+});
+
+test('buildFuneralRoomPeopleDefaults assigns all kitchen + non-bujang office (excluding author) and verifies with office bujang + director', () => {
+  const roster = [
+    { role: '대표이사', name: '김은종', department: '' },
+    { role: '관리이사', name: '박성율', department: '' },
+    { role: '상무', name: '김봉준', department: '사무실' },
+    { role: '부장', name: '하준봉', department: '사무실' },
+    { role: '부장', name: '손현덕', department: '사무실' },
+    { role: '과장', name: '김정민', department: '사무실' },
+    { role: '대리', name: '윤미숙', department: '사무실' },
+    { role: '[조리부]부장', name: '하명자', department: '조리부' },
+    { role: '[조리부]과장', name: '김성희', department: '조리부' },
+    { role: '[조리부]대리', name: '정선애', department: '조리부' },
+  ];
+
+  // Author is 과장 김정민 (사무실)
+  const officeAuthorRes = buildFuneralRoomPeopleDefaults(roster, { role: '과장', name: '김정민' });
+  assert.deepEqual(
+    officeAuthorRes.assignees.map((p) => p.name),
+    ['김봉준', '윤미숙', '하명자', '김성희', '정선애']
+  );
+  assert.deepEqual(
+    officeAuthorRes.verifiers.map((p) => p.name),
+    ['박성율', '하준봉', '손현덕']
+  );
+
+  // Author is [조리부]대리 정선애 (조리부)
+  const kitchenAuthorRes = buildFuneralRoomPeopleDefaults(roster, { role: '[조리부]대리', name: '정선애' });
+  assert.deepEqual(
+    kitchenAuthorRes.assignees.map((p) => p.name),
+    ['김봉준', '김정민', '윤미숙', '하명자', '김성희']
+  );
+  assert.deepEqual(
+    kitchenAuthorRes.verifiers.map((p) => p.name),
+    ['박성율', '하준봉', '손현덕']
+  );
 });
