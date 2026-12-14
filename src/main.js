@@ -81,6 +81,7 @@ import {
   applyApprovalAction,
   buildApprovalStepsFromTemplate,
   buildDefaultApprovalLineForType,
+  buildFuneralRoomPeopleDefaults,
   canActorDeleteComment,
   canActorDeleteTask,
   canActorEditTask,
@@ -358,12 +359,33 @@ function maybeOpenUnconfirmedModal({ force = false } = {}) {
   return false;
 }
 
+function isUserEditingForm() {
+  if (state.formDraft || state.settingsOpen) return true;
+  if (typeof document === 'undefined') return false;
+  const commentDraft = document.getElementById('comment-input')?.value?.trim();
+  const approvalCommentDraft = document.getElementById('approval-comment-input')?.value?.trim();
+  if (commentDraft || approvalCommentDraft) return true;
+  const active = document.activeElement;
+  const tag = active?.tagName;
+  return Boolean(
+    active &&
+      (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') &&
+      active.id !== 'filter-search'
+  );
+}
+
+let pendingSwReload = false;
+function flushPendingSwReloadIfIdle() {
+  if (pendingSwReload && !isUserEditingForm() && typeof window !== 'undefined') {
+    pendingSwReload = false;
+    window.location.reload();
+  }
+}
+
 let pollInFlight = false;
 async function pollRemoteUpdates() {
   if (pollInFlight || !state.session || state.syncStatus === 'saving') return;
-  if (state.formDraft || state.settingsOpen) return;
-  const tag = document.activeElement?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (isUserEditingForm()) return;
 
   pollInFlight = true;
   try {
@@ -427,12 +449,12 @@ async function ensureNativePushInitialized() {
       if (res?.ok) {
         state.notifRequestNote = '';
       }
-      render();
+      if (!isUserEditingForm()) render();
     },
     onError: (msg) => {
       state.pushSubscribed = false;
       state.notifRequestNote = `FCM 푸시 등록 대기 중: Firebase google-services.json 설정이 필요합니다 (${msg})`;
-      render();
+      if (!isUserEditingForm()) render();
     },
     onForegroundNotification: (notif) => {
       const taskId = String(notif?.data?.taskId || '');
@@ -443,8 +465,10 @@ async function ensureNativePushInitialized() {
         taskId,
       });
       pushNotifications([item]);
-      pollRemoteUpdates();
-      render();
+      if (!isUserEditingForm()) {
+        pollRemoteUpdates();
+        render();
+      }
     },
     onNotificationTap: async (action) => {
       const taskId = String(action?.notification?.data?.taskId || '');
@@ -480,7 +504,7 @@ async function syncDevicePushSubscription() {
       const saved = await saveFcmTokenToSupabase(state.storageConfig, state.session, latestNativeFcmToken);
       state.pushSubscribed = Boolean(saved?.ok);
       state.pushEndpoint = saved?.endpoint || `fcm:${latestNativeFcmToken}`;
-      render();
+      if (!isUserEditingForm()) render();
       return saved;
     }
     await registerNativePushToken();
@@ -493,7 +517,7 @@ async function syncDevicePushSubscription() {
   const changed = state.pushSubscribed !== nextSub || state.pushEndpoint !== nextEndpoint;
   state.pushSubscribed = nextSub;
   state.pushEndpoint = nextEndpoint;
-  if (changed) render();
+  if (changed && !isUserEditingForm()) render();
   return result;
 }
 
@@ -521,7 +545,7 @@ async function loadFuneralStatus({ silent = false } = {}) {
 
   if (!silent) {
     state.funeralStatus = { ...state.funeralStatus, loading: true, error: '' };
-    if (state.view === 'funeral') render();
+    if (state.view === 'funeral' && !isUserEditingForm()) render();
   }
 
   try {
@@ -541,7 +565,7 @@ async function loadFuneralStatus({ silent = false } = {}) {
       if (changed) {
         showToast('상가현황이 새로 업데이트되었습니다.', 'info');
       }
-      if (state.view === 'funeral' || prevCount !== nextRooms.length || !silent) {
+      if (!isUserEditingForm() && (state.view === 'funeral' || prevCount !== nextRooms.length || !silent)) {
         render();
       }
     } else {
@@ -551,7 +575,7 @@ async function loadFuneralStatus({ silent = false } = {}) {
         needsEdgeDeploy: Boolean(res.needsEdgeDeploy),
         error: res.error || '상가현황을 불러오지 못했습니다.',
       };
-      if (state.view === 'funeral' || !silent) {
+      if (!isUserEditingForm() && (state.view === 'funeral' || !silent)) {
         render();
       }
     }
@@ -563,6 +587,10 @@ async function loadFuneralStatus({ silent = false } = {}) {
 function render() {
   const app = document.getElementById('app');
   if (!app) return;
+
+  if (state.formDraft && document.getElementById('task-form')) {
+    syncDraftFromFormElement();
+  }
 
   if (!state.session) {
     app.innerHTML = `
@@ -902,9 +930,16 @@ function handleClick(e) {
       const deceased = String(target.dataset.deceased || '').trim();
       const shortDeceased = deceased.replace(/\(.*$/, '').trim();
       const draft = makeEmptyDraft({ date: state.todayISO, type: '업무공유' });
+      const { assignees, verifiers } = buildFuneralRoomPeopleDefaults(
+        state.data?.staffRoster || [],
+        draft.author
+      );
+      draft.department = COMMON_DEPARTMENT;
       draft.category = '빈소·의전';
       draft.location = room;
       draft.title = shortDeceased ? `[${room}] 故 ${shortDeceased}님 ` : `[${room}] `;
+      draft.assignees = assignees;
+      draft.verifiers = verifiers;
       state.formDraft = draft;
       render();
       break;
@@ -1155,6 +1190,7 @@ function handleClick(e) {
       state.editingStaffId = null;
       state.editingAccountId = null;
       render();
+      flushPendingSwReloadIfIdle();
       break;
     }
 
@@ -1730,6 +1766,7 @@ function handleClick(e) {
       state.editingStaffId = null;
       state.editingAccountId = null;
       render();
+      flushPendingSwReloadIfIdle();
       break;
     }
 
@@ -1744,6 +1781,7 @@ function handleClick(e) {
     case 'cancel-edit-account': {
       state.editingAccountId = null;
       render();
+      flushPendingSwReloadIfIdle();
       break;
     }
 
@@ -2161,6 +2199,9 @@ function handleChange(e) {
 
 function handleInput(e) {
   const el = e.target;
+  if (state.formDraft && el.closest?.('#task-form')) {
+    syncDraftFromFormElement();
+  }
   if (el.id === 'filter-search') {
     const selStart = el.selectionStart;
     state.filters.search = el.value;
@@ -2430,6 +2471,7 @@ async function handleSubmit(e) {
     if (createdTask) {
       dispatchRemotePush('create', createdTask);
     }
+    flushPendingSwReloadIfIdle();
     return;
   }
 
@@ -2691,6 +2733,11 @@ async function bootstrap() {
     let swReloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (hadSwController && !swReloading) {
+        if (isUserEditingForm()) {
+          pendingSwReload = true;
+          showToast('새 버전 업데이트가 준비되었습니다. 작성 완료 후 자동 적용됩니다.', 'info', { durationMs: 4500 });
+          return;
+        }
         swReloading = true;
         window.location.reload();
       }
@@ -2815,29 +2862,35 @@ async function bootstrap() {
 
   setInterval(pollRemoteUpdates, 8000);
   setInterval(() => {
-    if (state.session && state.view === 'funeral') {
+    if (state.session && state.view === 'funeral' && !isUserEditingForm()) {
       loadFuneralStatus({ silent: true });
     }
   }, 15000);
   setInterval(() => {
-    if (state.session && state.view !== 'funeral') {
+    if (state.session && state.view !== 'funeral' && !isUserEditingForm()) {
       loadFuneralStatus({ silent: true });
     }
   }, 60000);
   if (typeof window !== 'undefined') {
     window.addEventListener('focus', () => {
       pollRemoteUpdates();
-      if (state.session && state.view === 'funeral') loadFuneralStatus({ silent: true });
+      if (state.session && state.view === 'funeral' && !isUserEditingForm()) {
+        loadFuneralStatus({ silent: true });
+      }
     });
     window.addEventListener('online', () => {
       pollRemoteUpdates();
-      if (state.session && state.view === 'funeral') loadFuneralStatus({ silent: true });
+      if (state.session && state.view === 'funeral' && !isUserEditingForm()) {
+        loadFuneralStatus({ silent: true });
+      }
     });
   }
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       pollRemoteUpdates();
-      if (state.session && state.view === 'funeral') loadFuneralStatus({ silent: true });
+      if (state.session && state.view === 'funeral' && !isUserEditingForm()) {
+        loadFuneralStatus({ silent: true });
+      }
       swRegistration?.update?.().catch(() => {});
     }
   });
