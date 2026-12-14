@@ -2870,6 +2870,7 @@ async function bootstrap() {
     if (state.session && state.view !== 'funeral' && !isUserEditingForm()) {
       loadFuneralStatus({ silent: true });
     }
+    swRegistration?.update?.().catch(() => {});
   }, 60000);
   if (typeof window !== 'undefined') {
     window.addEventListener('focus', () => {
